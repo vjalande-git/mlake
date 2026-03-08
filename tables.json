@@ -35,5 +35,24 @@
       "marketing": "Marketing spend",
       "tax_rate____": "Tax rate percentage"
     }
+  },
+  {
+    "type": "dynamodb",
+    "name": "offers",
+    "tableName": "OffersTable",
+    "tableArn": "arn:aws:dynamodb:eu-west-1:123456789012:table/OffersTable",
+    "streamArn": "arn:aws:dynamodb:eu-west-1:123456789012:table/OffersTable/stream/2024-01-01T00:00:00.000",
+    "primaryKey": "offer_id",
+    "sortKey": "marketplace",
+    "columnDescriptions": {
+      "offer_id": "Unique offer identifier",
+      "marketplace": "Amazon marketplace (e.g. AMAZON_UK)",
+      "price": "Current offer price",
+      "cost": "Product cost",
+      "status": "Offer status (ACTIVE, INACTIVE)",
+      "_event_type": "CDC event type: INSERT, MODIFY, or REMOVE",
+      "_event_timestamp": "When the change occurred in DynamoDB",
+      "_sequence_number": "DynamoDB stream sequence number for ordering"
+    }
   }
 ]

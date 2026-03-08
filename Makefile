@@ -24,6 +24,7 @@ lint: ## Run linting checks
 	python3 -m py_compile lambdas/shared/dynamodb_utils.py
 	python3 -m py_compile lambdas/shared/retry.py
 	python3 -m py_compile lambdas/parquet_converter/handler.py
+	python3 -m py_compile lambdas/compaction/handler.py
 
 synth: ## Synthesize CDK stack (no deploy)
 	cd infra && npx cdk synth
@@ -41,6 +42,6 @@ clean: ## Clean build artifacts
 	rm -rf .pytest_cache htmlcov .coverage
 
 validate-config: ## Validate tables.json schema
-	python -c "import json, sys; data = json.load(open('tables.json')); \
-	[assert isinstance(t.get('name'), str) and isinstance(t.get('type'), str) and isinstance(t.get('format'), str) \
+	python3 -c "import json, sys; data = json.load(open('tables.json')); \
+	[assert isinstance(t.get('name'), str) and isinstance(t.get('type'), str) \
 	for t in data]; print(f'✓ tables.json valid: {len(data)} sources defined')"

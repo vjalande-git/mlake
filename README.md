@@ -22,7 +22,8 @@ Add a new data source by adding one entry to `tables.json` and redeploying. The 
 - [Deployment](#deployment)
 - [Adding a New Data Source](#adding-a-new-data-source)
 - [Security](#security)
-- [Future: DynamoDB Streams Support](#future-dynamodb-streams-support)
+- [DynamoDB Streams (CDC)](#dynamodb-streams-cdc)
+- [Compaction](#compaction)
 
 ---
 
@@ -34,13 +35,15 @@ Add a new data source by adding one entry to `tables.json` and redeploying. The 
 flowchart LR
     subgraph Sources["Data Sources"]
         S3F["CSV / JSON files"]
-        DDB["DynamoDB Tables\n(future)"]
+        DDB["DynamoDB Tables"]
     end
 
     subgraph Ingestion["Auto-Ingestion"]
         S3Event["S3 Event\nNotification"]
         CT["Crawler Trigger\nLambda"]
         GC["Glue Crawler"]
+        SP["Stream Processor\nLambda"]
+        CMP["Compaction\nLambda (hourly)"]
     end
 
     subgraph Catalog["Schema Discovery"]
@@ -58,7 +61,8 @@ flowchart LR
     User((User)) -->|"plain English"| GUI
     GUI --> API
     S3F -->|upload| S3Event -->|trigger| CT --> GC --> GLU
-    DDB -.->|"streams (future)"| S3F
+    DDB -->|"streams"| SP -->|"JSONL"| S3F
+    CMP -->|"hourly merge\nJSONL → Parquet"| S3F
     API -->|schema + question| LLM
     LLM -->|SQL| API
     API -->|execute SQL| ATH
@@ -183,6 +187,10 @@ graph TB
         subgraph Lambdas["Lambda Functions"]
             CTL["Crawler Trigger\nPython 3.12 | 128MB | 30s\nTrigger: S3 ObjectCreated\nEnv: CRAWLER_MAP"]
             QAL["Query API\nPython 3.12 | 512MB | 60s\nBundled: pip + FastAPI\nEnv: GLUE_DATABASE,\nATHENA_WORKGROUP,\nSOURCE_METADATA"]
+            PCL["Parquet Converter\nPython 3.12 | 1024MB | 5min\nTrigger: S3 raw/ ObjectCreated\nLayer: awswrangler"]
+            SPL["Stream Processor\nPython 3.12 | 256MB | 60s\nTrigger: DynamoDB Streams\nBatch: 100, 30s window"]
+            ILL["Initial Loader\nPython 3.12 | 1024MB | 15min\nManual invoke\nFull table scan → S3"]
+            CML["Compaction\nPython 3.12 | 2048MB | 10min\nTrigger: EventBridge (hourly)\nLayer: awswrangler"]
         end
 
         subgraph APILayer["API Gateway"]
@@ -250,13 +258,15 @@ mlc-data-lake/
 ├── requirements-dev.txt                     # Dev/test dependencies
 ├── .gitignore
 │
-├── tests/                                   # Unit tests (60 tests)
+├── tests/                                   # Unit tests (66 tests)
 │   ├── conftest.py                          # Shared fixtures + env setup
 │   ├── test_sql_validation.py               # SQL safety validation (20 tests)
 │   ├── test_api.py                          # FastAPI endpoint tests (9 tests)
 │   ├── test_schema_service.py               # Schema service tests (4 tests)
 │   ├── test_dynamodb_utils.py               # Shared utilities tests (7 tests)
-│   └── test_crawler_trigger.py              # Crawler trigger tests (6 tests)
+│   ├── test_crawler_trigger.py              # Crawler trigger tests (6 tests)
+│   ├── test_parquet_converter.py            # Parquet conversion tests (9 tests)
+│   └── test_compaction.py                   # Compaction Lambda tests (6 tests)
 │
 ├── lambdas/
 │   ├── shared/                              # Shared utilities across Lambdas
@@ -285,11 +295,15 @@ mlc-data-lake/
 │   │       └── athena_service.py            # Athena execution + exponential backoff polling
 │   │
 │   ├── stream_processor/
-│   │   ├── handler.py                       # (Future) DynamoDB Streams → S3 JSON Lines
+│   │   ├── handler.py                       # DynamoDB Streams → S3 JSON Lines (CDC)
 │   │   └── requirements.txt
 │   │
-│   └── initial_loader/
-│       ├── handler.py                       # (Future) Full DynamoDB scan → S3 backfill
+│   ├── initial_loader/
+│   │   ├── handler.py                       # Full DynamoDB scan → S3 backfill
+│   │   └── requirements.txt
+│   │
+│   └── compaction/
+│       ├── handler.py                       # Hourly JSONL → Parquet merge job
 │       └── requirements.txt
 │
 └── infra/
@@ -311,6 +325,9 @@ mlc-data-lake/
 | **NLQ Service** | Python | Sends schema + question to Claude, validates SQL output |
 | **Schema Service** | Python | Reads Glue catalog with TTL cache, enriches with `tables.json` metadata |
 | **Athena Service** | Python | Starts query, polls with exponential backoff, fetches paginated results |
+| **Stream Processor** | Python | DynamoDB Streams CDC → S3 as JSONL with event metadata |
+| **Initial Loader** | Python | Full DynamoDB table scan → S3 backfill before enabling streams |
+| **Compaction** | Python | Hourly merge of small JSONL files → Snappy Parquet for Athena |
 | **Shared Utils** | Python | DynamoDB deserialization, JSONL encoding, retry decorator |
 | **Web GUI** | HTML/CSS/JS | Single-file dark-theme interface with history and cache management |
 
@@ -486,10 +503,33 @@ Single source of truth for all data sources. Read by CDK at deploy time.
 
 | Field | Required | Description |
 |-------|----------|-------------|
-| `type` | Yes | `s3` (or `dynamodb` in future) |
+| `type` | Yes | `s3` or `dynamodb` |
 | `name` | Yes | Identifier — used as S3 folder name, Glue table name, crawler name |
-| `format` | Yes | `csv`, `json`, or `parquet` |
+| `format` | S3 only | `csv`, `json`, or `parquet` |
+| `tableName` | DynamoDB only | DynamoDB table name |
+| `tableArn` | DynamoDB only | DynamoDB table ARN |
+| `streamArn` | DynamoDB only | DynamoDB stream ARN |
+| `primaryKey` | DynamoDB only | Partition key attribute name |
+| `sortKey` | DynamoDB only | Sort key attribute name (optional) |
 | `columnDescriptions` | No | Human-readable hints passed to Claude for better SQL generation |
+
+**DynamoDB source example:**
+```json
+{
+  "type": "dynamodb",
+  "name": "offers",
+  "tableName": "OffersTable",
+  "tableArn": "arn:aws:dynamodb:eu-west-1:123456789012:table/OffersTable",
+  "streamArn": "arn:aws:dynamodb:eu-west-1:123456789012:table/OffersTable/stream/2024-01-01T00:00:00.000",
+  "primaryKey": "offer_id",
+  "sortKey": "marketplace",
+  "columnDescriptions": {
+    "offer_id": "Unique offer identifier",
+    "price": "Current offer price",
+    "_event_type": "CDC event type: INSERT, MODIFY, or REMOVE"
+  }
+}
+```
 
 **How `columnDescriptions` helps:** When Claude generates SQL, it receives the full schema enriched with these descriptions. For example, knowing that `target_gp3` means "Target gross profit 3 percentage" helps Claude write correct aggregations and filters instead of guessing from the column name alone.
 
@@ -502,11 +542,16 @@ s3://mlc-data-lake-{account}/
 │   │   └── data.csv             → converted to tables/order-reports/data.parquet
 │   └── margin-pricing/
 │       └── pricing.csv          → converted to tables/margin-pricing/pricing.parquet
-├── tables/                      ← Parquet files (queryable by Athena)
+├── tables/                      ← Queryable by Athena
 │   ├── order-reports/
-│   │   └── data.parquet
-│   └── margin-pricing/
-│       └── pricing.parquet
+│   │   └── data.parquet         ← S3 source (Parquet)
+│   ├── margin-pricing/
+│   │   └── pricing.parquet      ← S3 source (Parquet)
+│   └── offers/                  ← DynamoDB CDC source
+│       ├── 2026/03/08/14/       ← JSONL from Stream Processor (hourly partitions)
+│       │   └── batch-001.jsonl
+│       └── compacted/           ← Merged Parquet from Compaction Lambda
+│           └── 20260308T140000-5000-records.parquet
 └── athena-results/              ← Query output (auto-expires after 7 days)
 ```
 
@@ -531,6 +576,13 @@ Raw files auto-expire after 30 days. Where `{name}` matches the `name` field in 
 | `BEDROCK_MODEL_ID` | Query API | Claude model ID (default: `anthropic.claude-3-haiku-20240307-v1:0`) |
 | `SCHEMA_CACHE_TTL` | Query API | Schema cache duration in seconds (default: `300`) |
 | `CORS_ORIGINS` | Query API | Comma-separated allowed origins (default: `*`) |
+| `DATA_LAKE_BUCKET` | Stream Processor, Initial Loader, Compaction | Target S3 bucket name |
+| `TABLE_PREFIX` | Stream Processor | S3 key prefix for JSONL output (e.g. `tables/offers/`) |
+| `TABLE_NAME` | Initial Loader | DynamoDB table to scan |
+| `PRIMARY_KEY` | Initial Loader | Partition key attribute |
+| `SORT_KEY` | Initial Loader | Sort key attribute (optional) |
+| `BATCH_SIZE` | Initial Loader | Scan page size (default: `100`) |
+| `SOURCE_METADATA` | Compaction | JSON array of source configs from `tables.json` |
 
 ---
 
@@ -556,7 +608,7 @@ cd infra && npm install
 ### Running Tests
 
 ```bash
-# Run all 60 tests
+# Run all 66 tests
 make test
 
 # With coverage
@@ -581,7 +633,7 @@ python3 -m pytest tests/test_sql_validation.py -v
 
 ### Test Coverage
 
-60 tests across 7 test files:
+66 tests across 8 test files:
 
 | Test File | Tests | Covers |
 |-----------|-------|--------|
@@ -591,6 +643,8 @@ python3 -m pytest tests/test_sql_validation.py -v
 | `test_parquet_converter.py` | 9 | Extension swapping, numeric type inference, tolerance thresholds, edge cases |
 | `test_crawler_trigger.py` | 6 | Crawler triggering, deduplication, unknown tables, already-running handling |
 | `test_schema_service.py` | 4 | Glue metadata matching, schema description formatting, empty catalog |
+| `test_parquet_converter.py` | 9 | Extension swapping, numeric type inference, tolerance thresholds |
+| `test_compaction.py` | 6 | JSONL listing, batch deletion, empty prefix handling |
 | `test_sql_validation.py (strip)` | 5 | Comment stripping, string literal removal, escaped quotes |
 
 ---
@@ -708,24 +762,157 @@ Multi-layer validation prevents SQL injection and data modification:
 
 ---
 
-## Future: DynamoDB Streams Support
+## DynamoDB Streams (CDC)
 
-The codebase includes pre-built (but not yet deployed) Lambdas for DynamoDB real-time sync:
+Real-time Change Data Capture (CDC) from DynamoDB tables into the data lake. Every INSERT, MODIFY, and REMOVE event is captured as an append-only event log.
 
-| Lambda | Purpose |
-|--------|---------|
-| `stream_processor` | DynamoDB Streams → S3 as JSON Lines (real-time, partitioned by date/hour) |
-| `initial_loader` | Full DynamoDB table scan → S3 (one-time backfill before enabling streams) |
+### How It Works
 
-Both use shared utilities from `lambdas/shared/` for consistent DynamoDB deserialization and JSONL encoding.
+```
+DynamoDB Table (Streams enabled)
+  → Stream Processor Lambda (batch: 100, window: 30s)
+    → Writes JSONL to s3://bucket/tables/{name}/YYYY/MM/DD/HH/batch-{id}.jsonl
+      → Each record includes: all item attributes + _event_type + _event_timestamp + _sequence_number
+```
 
-These add metadata columns (`_event_type`, `_event_timestamp`, `_sequence_number`) so Athena queries can deduplicate by primary key and filter to current state (exclude `REMOVE` events).
+### Event Metadata
 
-To enable: add a `dynamodb` entry to `tables.json` with `tableName`, `tableArn`, `streamArn`, `primaryKey`, and `sortKey`, then wire the stream event source in CDK.
+Every CDC record includes three metadata columns:
+
+| Column | Description |
+|--------|-------------|
+| `_event_type` | `INSERT`, `MODIFY`, or `REMOVE` |
+| `_event_timestamp` | ISO 8601 timestamp when the change occurred |
+| `_sequence_number` | DynamoDB stream sequence number for ordering |
+
+### Querying Current State
+
+Since data is append-only (every change creates a new record), use `ROW_NUMBER()` to get the latest state:
+
+```sql
+-- Get current price for each offer
+WITH ranked AS (
+  SELECT *,
+    ROW_NUMBER() OVER (
+      PARTITION BY offer_id, marketplace
+      ORDER BY _event_timestamp DESC
+    ) AS rn
+  FROM "mlc_data_lake"."offers"
+  WHERE _event_type != 'REMOVE'
+)
+SELECT offer_id, marketplace, price
+FROM ranked
+WHERE rn = 1
+```
+
+### Price History Over Time
+
+The append-only log makes time-series analysis natural:
+
+```sql
+-- Track price changes for a specific offer
+SELECT offer_id, marketplace, price, _event_timestamp, _event_type
+FROM "mlc_data_lake"."offers"
+WHERE offer_id = 'SKU-123'
+ORDER BY _event_timestamp DESC
+```
+
+### Initial Backfill
+
+Before enabling streams, run the Initial Loader to backfill existing data:
+
+```bash
+# Invoke via AWS CLI (or Lambda console)
+aws lambda invoke --function-name mlc-data-lake-initial-loader \
+  --payload '{"batch_size": 500}' output.json
+```
+
+This performs a full DynamoDB Scan and writes all items as `INSERT` events to S3.
+
+### Adding a DynamoDB Source
+
+1. Enable DynamoDB Streams on your table (NEW_AND_OLD_IMAGES)
+2. Add entry to `tables.json`:
+   ```json
+   {
+     "type": "dynamodb",
+     "name": "offers",
+     "tableName": "OffersTable",
+     "tableArn": "arn:aws:dynamodb:eu-west-1:123456789012:table/OffersTable",
+     "streamArn": "arn:aws:dynamodb:eu-west-1:123456789012:table/OffersTable/stream/...",
+     "primaryKey": "offer_id",
+     "sortKey": "marketplace"
+   }
+   ```
+3. Redeploy: `npx cdk deploy`
+4. Run initial backfill (one-time)
+5. Stream processor starts capturing changes automatically
+
+---
+
+## Compaction
+
+The compaction Lambda merges many small JSONL files (from DynamoDB Streams) into fewer large Parquet files. This solves the "small files problem" that degrades Athena query performance.
+
+### Why Compaction?
+
+DynamoDB Streams produce one JSONL file per batch (~every 30 seconds). After a day, that's ~2,880 tiny files. Athena performs poorly with many small files because each file requires a separate S3 GET request.
+
+| | Before Compaction | After Compaction |
+|--|-------------------|------------------|
+| **Files per day** | ~2,880 JSONL (one per batch) | 24 Parquet (one per hour) |
+| **Format** | JSON Lines (text) | Snappy Parquet (columnar, compressed) |
+| **Athena scan** | Reads every tiny file | Reads fewer, larger files with column pruning |
+
+### Schedule
+
+Runs hourly via EventBridge. For each configured DynamoDB source:
+
+1. Lists all `.jsonl` files under `tables/{name}/`
+2. Reads them into a single DataFrame
+3. Writes as Snappy-compressed Parquet to `tables/{name}/compacted/`
+4. Deletes the original JSONL files
+
+### Manual / Dry Run
+
+```bash
+# Dry run — logs what would happen without writing/deleting
+aws lambda invoke --function-name mlc-data-lake-compaction \
+  --payload '{"dry_run": true}' output.json
+
+# Compact specific prefixes only
+aws lambda invoke --function-name mlc-data-lake-compaction \
+  --payload '{"prefixes": ["offers"]}' output.json
+```
 
 ---
 
 ## Changelog
+
+### v2.2.0
+
+**DynamoDB CDC Pipeline**
+- Stream Processor Lambda: captures DynamoDB Streams events as append-only JSONL in S3, partitioned by date/hour
+- Initial Loader Lambda: full table scan for one-time backfill before enabling streams
+- Each record enriched with `_event_type`, `_event_timestamp`, `_sequence_number` metadata
+- CDK wires DynamoDB event source (batch 100, 30s window, bisect on error, report failures)
+
+**Compaction**
+- New Compaction Lambda: merges small JSONL files into Snappy-compressed Parquet hourly
+- EventBridge scheduled rule triggers compaction for all DynamoDB sources
+- Supports `dry_run` mode and per-prefix targeting
+- Batched S3 deletes (1000 objects per batch)
+- 2048 MB memory, 10 min timeout with awswrangler layer
+
+**Infrastructure**
+- `tables.json` now supports `dynamodb` source type with `tableName`, `tableArn`, `streamArn`, `primaryKey`, `sortKey`
+- DynamoDB infrastructure conditionally created only when dynamodb sources exist
+- S3 lifecycle: raw/ 30d expiry, athena-results/ 7d expiry
+
+**Tests**
+- 6 new compaction tests (JSONL listing, batch deletion, empty handling)
+- Fixed test isolation: compaction and parquet_converter both have handler.py — use importlib for unique module names
+- 66 total tests across 8 test files
 
 ### v2.1.0
 

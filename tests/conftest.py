@@ -11,6 +11,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lambdas", "cra
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lambdas", "stream_processor"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lambdas", "initial_loader"))
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lambdas", "parquet_converter"))
+# Note: compaction path NOT added here — it conflicts with parquet_converter
+# (both have handler.py). test_compaction.py manages its own sys.path.
 
 # Set required environment variables before importing modules
 os.environ.setdefault("GLUE_DATABASE", "test_db")

@@ -8,6 +8,10 @@ import * as athena from "aws-cdk-lib/aws-athena";
 import * as apigateway from "aws-cdk-lib/aws-apigateway";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as events from "aws-cdk-lib/aws-events";
+import * as targets from "aws-cdk-lib/aws-events-targets";
+import * as lambdaEventSources from "aws-cdk-lib/aws-lambda-event-sources";
+import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import { Construct } from "constructs";
 import * as path from "path";
 import * as fs from "fs";
@@ -25,6 +29,19 @@ interface S3Source {
   columnDescriptions?: Record<string, string>;
 }
 
+interface DynamoDBSource {
+  type: "dynamodb";
+  name: string;
+  tableName: string;
+  tableArn: string;
+  streamArn: string;
+  primaryKey: string;
+  sortKey?: string;
+  columnDescriptions?: Record<string, string>;
+}
+
+type DataSource = S3Source | DynamoDBSource;
+
 export class MlcDataLakeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
@@ -35,7 +52,9 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     // ===== Load config =====
     const configPath = path.join(__dirname, "../../tables.json");
-    const sources: S3Source[] = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+    const allSources: DataSource[] = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+    const s3Sources = allSources.filter((s): s is S3Source => s.type === "s3");
+    const dynamoSources = allSources.filter((s): s is DynamoDBSource => s.type === "dynamodb");
 
     // ===== S3: Data Lake Bucket =====
     const dataLakeBucket = new s3.Bucket(this, "DataLakeBucket", {
@@ -73,7 +92,7 @@ export class MlcDataLakeStack extends cdk.Stack {
       catalogId: this.account,
       databaseInput: {
         name: GLUE_DATABASE,
-        description: "MLC Data Lake - S3 data sources with NLQ",
+        description: "MLC Data Lake - S3 and DynamoDB sources with NLQ",
       },
     });
 
@@ -96,10 +115,11 @@ export class MlcDataLakeStack extends cdk.Stack {
       },
     });
 
-    // ===== Glue: One crawler per table (folder) =====
+    // ===== Glue: One crawler per source (S3 + DynamoDB) =====
     const crawlerMap: Record<string, string> = {};
 
-    for (const source of sources) {
+    // Crawlers for S3 sources
+    for (const source of s3Sources) {
       const crawlerName = `${PROJECT}-${source.name}`;
       crawlerMap[source.name] = crawlerName;
 
@@ -132,6 +152,38 @@ export class MlcDataLakeStack extends cdk.Stack {
       crawler.addDependency(csvClassifier);
     }
 
+    // Crawlers for DynamoDB sources (crawl JSONL + Parquet under tables/{name}/)
+    for (const source of dynamoSources) {
+      const crawlerName = `${PROJECT}-${source.name}`;
+      crawlerMap[source.name] = crawlerName;
+
+      new glue.CfnCrawler(this, `Crawler-${source.name}`, {
+        name: crawlerName,
+        role: crawlerRole.roleArn,
+        databaseName: GLUE_DATABASE,
+        targets: {
+          s3Targets: [
+            { path: `s3://${dataLakeBucket.bucketName}/tables/${source.name}/` },
+          ],
+        },
+        schemaChangePolicy: {
+          updateBehavior: "UPDATE_IN_DATABASE",
+          deleteBehavior: "DELETE_FROM_DATABASE",
+        },
+        recrawlPolicy: {
+          recrawlBehavior: "CRAWL_EVERYTHING",
+        },
+        configuration: JSON.stringify({
+          Version: 1.0,
+          Grouping: { TableGroupingPolicy: "CombineCompatibleSchemas" },
+          CrawlerOutput: {
+            Tables: { AddOrUpdateBehavior: "MergeNewColumns" },
+          },
+        }),
+        tags: { Project: PROJECT },
+      });
+    }
+
     // ===== Lambda: Crawler Trigger (S3 event → start crawler) =====
     const crawlerTriggerFn = new lambda.Function(this, "CrawlerTrigger", {
       functionName: `${PROJECT}-crawler-trigger`,
@@ -151,7 +203,7 @@ export class MlcDataLakeStack extends cdk.Stack {
     crawlerTriggerFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["glue:StartCrawler"],
-        resources: sources.map(
+        resources: allSources.map(
           (s) => `arn:aws:glue:${this.region}:${this.account}:crawler/${PROJECT}-${s.name}`
         ),
       })
@@ -165,8 +217,6 @@ export class MlcDataLakeStack extends cdk.Stack {
     );
 
     // ===== Lambda: Parquet Converter (raw/ → tables/ as Parquet) =====
-    // Uses the AWS SDK for pandas (awswrangler) managed Lambda layer
-    // Layer ARN format: arn:aws:lambda:{region}:336392948345:layer:AWSSDKPandas-Python312:*
     const awsSdkPandasLayer = lambda.LayerVersion.fromLayerVersionArn(
       this,
       "AwsSdkPandasLayer",
@@ -198,6 +248,124 @@ export class MlcDataLakeStack extends cdk.Stack {
       { prefix: "raw/" }
     );
 
+    // ===== Build source metadata for NLQ prompt enrichment =====
+    const sourceMetadata = allSources.map((s) => {
+      const base: Record<string, any> = {
+        name: s.name,
+        type: s.type,
+        columnDescriptions: s.columnDescriptions || {},
+      };
+      if (s.type === "s3") base.format = s.format;
+      if (s.type === "dynamodb") {
+        base.primaryKey = s.primaryKey;
+        if (s.sortKey) base.sortKey = s.sortKey;
+      }
+      return base;
+    });
+
+    // ===== DynamoDB: Stream Processor + Initial Loader =====
+    // Table prefix map: DynamoDB table name → S3 prefix
+    const tablePrefixMap: Record<string, string> = {};
+    for (const source of dynamoSources) {
+      tablePrefixMap[source.tableName] = source.name;
+    }
+
+    if (dynamoSources.length > 0) {
+      // --- Stream Processor Lambda ---
+      const streamProcessorFn = new lambda.Function(this, "StreamProcessor", {
+        functionName: `${PROJECT}-stream-processor`,
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        handler: "handler.handler",
+        code: lambda.Code.fromAsset(
+          path.join(__dirname, "../../lambdas/stream_processor")
+        ),
+        timeout: cdk.Duration.minutes(2),
+        memorySize: 256,
+        environment: {
+          DATA_LAKE_BUCKET: dataLakeBucket.bucketName,
+          TABLE_PREFIX_MAP: JSON.stringify(tablePrefixMap),
+        },
+        logRetention: logs.RetentionDays.TWO_WEEKS,
+      });
+
+      dataLakeBucket.grantWrite(streamProcessorFn);
+
+      // Wire each DynamoDB stream as an event source
+      for (const source of dynamoSources) {
+        streamProcessorFn.addEventSource(
+          new lambdaEventSources.DynamoEventSource(
+            dynamodb.Table.fromTableAttributes(this, `DdbTable-${source.name}`, {
+              tableArn: source.tableArn,
+              tableStreamArn: source.streamArn,
+            }),
+            {
+              startingPosition: lambda.StartingPosition.TRIM_HORIZON,
+              batchSize: 100,
+              maxBatchingWindow: cdk.Duration.seconds(30),
+              retryAttempts: 3,
+              bisectBatchOnError: true,
+              reportBatchItemFailures: true,
+            }
+          )
+        );
+      }
+
+      // --- Initial Loader Lambda ---
+      const initialLoaderFn = new lambda.Function(this, "InitialLoader", {
+        functionName: `${PROJECT}-initial-loader`,
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        handler: "handler.handler",
+        code: lambda.Code.fromAsset(
+          path.join(__dirname, "../../lambdas/initial_loader")
+        ),
+        timeout: cdk.Duration.minutes(15),
+        memorySize: 512,
+        environment: {
+          DATA_LAKE_BUCKET: dataLakeBucket.bucketName,
+        },
+        logRetention: logs.RetentionDays.TWO_WEEKS,
+      });
+
+      dataLakeBucket.grantWrite(initialLoaderFn);
+
+      // Grant DynamoDB scan access for initial load
+      for (const source of dynamoSources) {
+        initialLoaderFn.addToRolePolicy(
+          new iam.PolicyStatement({
+            actions: ["dynamodb:Scan", "dynamodb:DescribeTable"],
+            resources: [source.tableArn],
+          })
+        );
+      }
+
+      // --- Compaction Lambda (JSONL → Parquet, scheduled) ---
+      const compactionFn = new lambda.Function(this, "Compaction", {
+        functionName: `${PROJECT}-compaction`,
+        runtime: LAMBDA_PYTHON_RUNTIME,
+        handler: "handler.handler",
+        code: lambda.Code.fromAsset(
+          path.join(__dirname, "../../lambdas/compaction")
+        ),
+        layers: [awsSdkPandasLayer],
+        timeout: cdk.Duration.minutes(10),
+        memorySize: 2048,
+        environment: {
+          DATA_LAKE_BUCKET: dataLakeBucket.bucketName,
+          SOURCE_METADATA: JSON.stringify(sourceMetadata),
+        },
+        logRetention: logs.RetentionDays.TWO_WEEKS,
+      });
+
+      dataLakeBucket.grantReadWrite(compactionFn);
+
+      // Schedule: run compaction every hour
+      new events.Rule(this, "CompactionSchedule", {
+        ruleName: `${PROJECT}-compaction-hourly`,
+        schedule: events.Schedule.rate(cdk.Duration.hours(1)),
+        targets: [new targets.LambdaFunction(compactionFn)],
+      });
+    }
+
     // ===== Athena: Workgroup =====
     new athena.CfnWorkGroup(this, "AthenaWorkgroup", {
       name: PROJECT,
@@ -213,14 +381,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       },
       tags: [{ key: "Project", value: PROJECT }],
     });
-
-    // ===== Build source metadata for NLQ prompt enrichment =====
-    const sourceMetadata = sources.map((s) => ({
-      name: s.name,
-      type: s.type,
-      format: s.format,
-      columnDescriptions: s.columnDescriptions || {},
-    }));
 
     // ===== Lambda: Query API =====
     const queryApiCodePath = path.join(__dirname, "../../lambdas/query_api");
@@ -259,7 +419,7 @@ export class MlcDataLakeStack extends cdk.Stack {
       logRetention: logs.RetentionDays.TWO_WEEKS,
     });
 
-    // Grant Bedrock invoke access for Claude (inference profiles route to multiple regions)
+    // Grant Bedrock invoke access for Claude
     queryApiFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock:InvokeModel"],
@@ -271,7 +431,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       })
     );
 
-    // AWS Marketplace permissions required for Bedrock model subscriptions
     queryApiFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: [
@@ -331,7 +490,7 @@ export class MlcDataLakeStack extends cdk.Stack {
     });
     new cloudwatch.Alarm(this, "QueryApiLatencyAlarm", {
       metric: queryApiDuration,
-      threshold: 30000, // 30s
+      threshold: 30000,
       evaluationPeriods: 3,
       alarmDescription: `${PROJECT} Query API p99 latency exceeds 30s`,
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
