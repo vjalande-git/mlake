@@ -9,15 +9,12 @@ a tombstone marker (REMOVE) for downstream query engines.
 """
 
 import os
-import sys
 import time
 import logging
 from datetime import datetime, timezone
 
 import boto3
 
-# Add shared module to path
-sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "shared"))
 from dynamodb_utils import deserialize_dynamodb_item, serialize_to_jsonl
 
 logger = logging.getLogger()

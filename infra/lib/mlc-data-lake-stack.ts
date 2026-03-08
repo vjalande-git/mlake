@@ -285,13 +285,24 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     if (dynamoSources.length > 0) {
       // --- Stream Processor Lambda ---
+      const lambdasDir = path.join(__dirname, "../../lambdas");
       const streamProcessorFn = new lambda.Function(this, "StreamProcessor", {
         functionName: `${PROJECT}-stream-processor`,
         runtime: LAMBDA_PYTHON_RUNTIME,
         handler: "handler.handler",
-        code: lambda.Code.fromAsset(
-          path.join(__dirname, "../../lambdas/stream_processor")
-        ),
+        code: lambda.Code.fromAsset(lambdasDir, {
+          bundling: {
+            image: LAMBDA_PYTHON_RUNTIME.bundlingImage,
+            command: ["bash", "-c", "cp -r /asset-input/stream_processor/* /asset-input/shared/* /asset-output/"],
+            local: {
+              tryBundle(outputDir: string) {
+                const { execSync } = require("child_process");
+                execSync(`cp -r ${lambdasDir}/stream_processor/* ${lambdasDir}/shared/* ${outputDir}/`);
+                return true;
+              },
+            },
+          },
+        }),
         timeout: cdk.Duration.minutes(2),
         memorySize: 256,
         environment: {
@@ -367,9 +378,19 @@ export class MlcDataLakeStack extends cdk.Stack {
         functionName: `${PROJECT}-initial-loader`,
         runtime: LAMBDA_PYTHON_RUNTIME,
         handler: "handler.handler",
-        code: lambda.Code.fromAsset(
-          path.join(__dirname, "../../lambdas/initial_loader")
-        ),
+        code: lambda.Code.fromAsset(lambdasDir, {
+          bundling: {
+            image: LAMBDA_PYTHON_RUNTIME.bundlingImage,
+            command: ["bash", "-c", "cp -r /asset-input/initial_loader/* /asset-input/shared/* /asset-output/"],
+            local: {
+              tryBundle(outputDir: string) {
+                const { execSync } = require("child_process");
+                execSync(`cp -r ${lambdasDir}/initial_loader/* ${lambdasDir}/shared/* ${outputDir}/`);
+                return true;
+              },
+            },
+          },
+        }),
         timeout: cdk.Duration.minutes(15),
         memorySize: 512,
         environment: {
