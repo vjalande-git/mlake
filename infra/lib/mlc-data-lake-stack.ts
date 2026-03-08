@@ -15,6 +15,7 @@ import * as events from "aws-cdk-lib/aws-events";
 import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as lambdaEventSources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as cognito from "aws-cdk-lib/aws-cognito";
 import { Construct } from "constructs";
 import * as path from "path";
 import * as fs from "fs";
@@ -499,6 +500,28 @@ export class MlcDataLakeStack extends cdk.Stack {
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
     });
 
+    // ===== Cognito: User Pool =====
+    const userPool = new cognito.UserPool(this, "UserPool", {
+      userPoolName: `${PROJECT}-users`,
+      selfSignUpEnabled: false,
+      signInAliases: { email: true },
+      autoVerify: { email: true },
+      passwordPolicy: {
+        minLength: 12,
+        requireUppercase: true,
+        requireDigits: true,
+        requireSymbols: true,
+      },
+      accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+    });
+
+    const userPoolDomain = userPool.addDomain("CognitoDomain", {
+      cognitoDomain: {
+        domainPrefix: `${PROJECT}-${this.account}`,
+      },
+    });
+
     // ===== API Gateway =====
     const api = new apigateway.RestApi(this, "DataLakeApi", {
       restApiName: PROJECT,
@@ -512,16 +535,52 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     const lambdaIntegration = new apigateway.LambdaIntegration(queryApiFn);
 
+    // Cognito Authorizer
+    const cognitoAuthorizer = new apigateway.CognitoUserPoolsAuthorizer(
+      this,
+      "CognitoAuthorizer",
+      {
+        cognitoUserPools: [userPool],
+        authorizerName: `${PROJECT}-cognito-auth`,
+        identitySource: "method.request.header.Authorization",
+      }
+    );
+
+    const authMethodOptions: apigateway.MethodOptions = {
+      authorizer: cognitoAuthorizer,
+      authorizationType: apigateway.AuthorizationType.COGNITO,
+    };
+
+    // CORS preflight config for authenticated endpoints
+    const corsOptions: apigateway.CorsOptions = {
+      allowOrigins: apigateway.Cors.ALL_ORIGINS,
+      allowMethods: apigateway.Cors.ALL_METHODS,
+      allowHeaders: ["Content-Type", "Authorization", "X-Amz-Date", "X-Amz-Security-Token"],
+    };
+
+    // Unauthenticated endpoints
     api.root.addMethod("GET", lambdaIntegration); // GUI
     api.root.addResource("health").addMethod("GET", lambdaIntegration);
     const healthResource = api.root.getResource("health")!;
     healthResource.addResource("deep").addMethod("GET", lambdaIntegration);
+
+    // Authenticated endpoints (with CORS preflight)
     const tablesResource = api.root.addResource("tables");
-    tablesResource.addMethod("GET", lambdaIntegration);
-    api.root.addResource("query").addMethod("POST", lambdaIntegration);
-    api.root.addResource("history").addMethod("GET", lambdaIntegration);
+    tablesResource.addMethod("GET", lambdaIntegration, authMethodOptions);
+    tablesResource.addCorsPreflight(corsOptions);
+
+    const queryResource = api.root.addResource("query");
+    queryResource.addMethod("POST", lambdaIntegration, authMethodOptions);
+    queryResource.addCorsPreflight(corsOptions);
+
+    const historyResource = api.root.addResource("history");
+    historyResource.addMethod("GET", lambdaIntegration, authMethodOptions);
+    historyResource.addCorsPreflight(corsOptions);
+
     const cacheResource = api.root.addResource("cache");
-    cacheResource.addResource("invalidate").addMethod("POST", lambdaIntegration);
+    const invalidateResource = cacheResource.addResource("invalidate");
+    invalidateResource.addMethod("POST", lambdaIntegration, authMethodOptions);
+    invalidateResource.addCorsPreflight(corsOptions);
 
     // ===== Frontend: S3 + CloudFront =====
     const frontendBucket = new s3.Bucket(this, "FrontendBucket", {
@@ -573,6 +632,34 @@ export class MlcDataLakeStack extends cdk.Stack {
       });
     }
 
+    // ===== Cognito: User Pool Client (after CloudFront for callback URLs) =====
+    const userPoolClient = userPool.addClient("FrontendClient", {
+      userPoolClientName: `${PROJECT}-frontend`,
+      generateSecret: false,
+      oAuth: {
+        flows: { authorizationCodeGrant: true },
+        scopes: [
+          cognito.OAuthScope.OPENID,
+          cognito.OAuthScope.EMAIL,
+          cognito.OAuthScope.PROFILE,
+        ],
+        callbackUrls: [
+          `https://${distribution.distributionDomainName}`,
+          "http://localhost:3000",
+        ],
+        logoutUrls: [
+          `https://${distribution.distributionDomainName}`,
+          "http://localhost:3000",
+        ],
+      },
+      authFlows: {
+        userSrp: true,
+      },
+      supportedIdentityProviders: [
+        cognito.UserPoolClientIdentityProvider.COGNITO,
+      ],
+    });
+
     // ===== Outputs =====
     new cdk.CfnOutput(this, "DataLakeBucketName", {
       value: dataLakeBucket.bucketName,
@@ -591,6 +678,18 @@ export class MlcDataLakeStack extends cdk.Stack {
     new cdk.CfnOutput(this, "UploadParquetCommand", {
       value: `aws s3 cp my-file.parquet s3://${dataLakeBucket.bucketName}/tables/{table-name}/`,
       description: "Upload Parquet directly to tables/ for immediate crawling",
+    });
+    new cdk.CfnOutput(this, "UserPoolId", {
+      value: userPool.userPoolId,
+      description: "Cognito User Pool ID",
+    });
+    new cdk.CfnOutput(this, "UserPoolClientId", {
+      value: userPoolClient.userPoolClientId,
+      description: "Cognito User Pool Client ID",
+    });
+    new cdk.CfnOutput(this, "CognitoDomain", {
+      value: `${userPoolDomain.domainName}.auth.${this.region}.amazoncognito.com`,
+      description: "Cognito Hosted UI domain",
     });
   }
 }
