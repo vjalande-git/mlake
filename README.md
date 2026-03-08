@@ -250,7 +250,7 @@ mlc-data-lake/
 ├── requirements-dev.txt                     # Dev/test dependencies
 ├── .gitignore
 │
-├── tests/                                   # Unit tests (51 tests)
+├── tests/                                   # Unit tests (60 tests)
 │   ├── conftest.py                          # Shared fixtures + env setup
 │   ├── test_sql_validation.py               # SQL safety validation (20 tests)
 │   ├── test_api.py                          # FastAPI endpoint tests (9 tests)
@@ -263,6 +263,10 @@ mlc-data-lake/
 │   │   ├── __init__.py
 │   │   ├── dynamodb_utils.py                # DynamoDB deserialization + JSONL encoding
 │   │   └── retry.py                         # Exponential backoff retry decorator
+│   │
+│   ├── parquet_converter/
+│   │   ├── handler.py                       # raw/ CSV/JSON → tables/ Parquet conversion
+│   │   └── requirements.txt
 │   │
 │   ├── crawler_trigger/
 │   │   ├── handler.py                       # S3 event → Glue Crawler start
@@ -301,6 +305,7 @@ mlc-data-lake/
 | Component | Language | Purpose |
 |-----------|----------|---------|
 | **CDK Stack** | TypeScript | Provisions all AWS infra from `tables.json` |
+| **Parquet Converter** | Python | raw/ CSV/JSON → Parquet conversion with type inference |
 | **Crawler Trigger** | Python | S3 event → extracts table name → starts Glue Crawler |
 | **Query API** | Python (FastAPI) | NLQ endpoint: schema + Claude + Athena + results |
 | **NLQ Service** | Python | Sends schema + question to Claude, validates SQL output |
@@ -488,14 +493,31 @@ Single source of truth for all data sources. Read by CDK at deploy time.
 
 **How `columnDescriptions` helps:** When Claude generates SQL, it receives the full schema enriched with these descriptions. For example, knowing that `target_gp3` means "Target gross profit 3 percentage" helps Claude write correct aggregations and filters instead of guessing from the column name alone.
 
-### S3 Folder Convention
+### S3 Layout
 
-Files must be uploaded to:
 ```
-s3://mlc-data-lake-{account}/tables/{name}/
+s3://mlc-data-lake-{account}/
+├── raw/                         ← Upload CSV/JSON here (auto-converts to Parquet)
+│   ├── order-reports/
+│   │   └── data.csv             → converted to tables/order-reports/data.parquet
+│   └── margin-pricing/
+│       └── pricing.csv          → converted to tables/margin-pricing/pricing.parquet
+├── tables/                      ← Parquet files (queryable by Athena)
+│   ├── order-reports/
+│   │   └── data.parquet
+│   └── margin-pricing/
+│       └── pricing.parquet
+└── athena-results/              ← Query output (auto-expires after 7 days)
 ```
 
-Where `{name}` matches the `name` field in `tables.json`. One Glue table is created per folder — multiple CSV files in the same folder are combined into one table.
+**Two upload paths:**
+
+| Path | What happens |
+|------|-------------|
+| `raw/{name}/file.csv` | Parquet Converter Lambda converts to Parquet → writes to `tables/{name}/` → Crawler triggers |
+| `tables/{name}/file.parquet` | Crawler triggers directly (skip conversion) |
+
+Raw files auto-expire after 30 days. Where `{name}` matches the `name` field in `tables.json`.
 
 ### Environment Variables (Lambda)
 
@@ -534,7 +556,7 @@ cd infra && npm install
 ### Running Tests
 
 ```bash
-# Run all 51 tests
+# Run all 60 tests
 make test
 
 # With coverage
@@ -559,13 +581,14 @@ python3 -m pytest tests/test_sql_validation.py -v
 
 ### Test Coverage
 
-51 tests across 6 test files:
+60 tests across 7 test files:
 
 | Test File | Tests | Covers |
 |-----------|-------|--------|
 | `test_sql_validation.py` | 20 | SQL validation: valid queries, DDL/DML rejection, comment/string bypass, multi-statement blocking |
 | `test_api.py` | 9 | All FastAPI endpoints: health, tables, query, history, cache invalidation, error codes |
 | `test_dynamodb_utils.py` | 7 | Decimal encoding, JSONL serialization, edge cases |
+| `test_parquet_converter.py` | 9 | Extension swapping, numeric type inference, tolerance thresholds, edge cases |
 | `test_crawler_trigger.py` | 6 | Crawler triggering, deduplication, unknown tables, already-running handling |
 | `test_schema_service.py` | 4 | Glue metadata matching, schema description formatting, empty catalog |
 | `test_sql_validation.py (strip)` | 5 | Comment stripping, string literal removal, escaped quotes |
@@ -592,7 +615,8 @@ After deployment, CDK outputs:
 |--------|---------|
 | `ApiEndpoint` | `https://abc123.execute-api.eu-west-1.amazonaws.com/v1/` |
 | `DataLakeBucketName` | `mlc-data-lake-911078380829` |
-| `UploadCommand` | `aws s3 cp my-file.csv s3://mlc-data-lake-911078380829/tables/{table-name}/` |
+| `UploadCsvCommand` | `aws s3 cp my-file.csv s3://mlc-data-lake-911078380829/raw/{table-name}/` |
+| `UploadParquetCommand` | `aws s3 cp my-file.parquet s3://mlc-data-lake-911078380829/tables/{table-name}/` |
 
 ---
 
@@ -618,12 +642,46 @@ After deployment, CDK outputs:
    AWS_PROFILE=my-profile npx cdk deploy
    ```
 
-3. **Upload data** (triggers crawling automatically):
+3. **Upload data** (CSV auto-converts to Parquet):
    ```bash
-   aws s3 cp sales-data.csv s3://mlc-data-lake-{account}/tables/sales-reports/
+   # Upload CSV → auto-converts to Parquet → triggers crawler
+   aws s3 cp sales-data.csv s3://mlc-data-lake-{account}/raw/sales-reports/
+
+   # Or upload Parquet directly → triggers crawler immediately
+   aws s3 cp sales-data.parquet s3://mlc-data-lake-{account}/tables/sales-reports/
    ```
 
-The crawler runs automatically (~1-2 min), discovers the schema, and the table becomes queryable in English immediately.
+The Parquet converter runs automatically (~30s), then the crawler picks up the Parquet files (~1-2 min), discovers the schema, and the table becomes queryable in English.
+
+---
+
+## Parquet Conversion
+
+CSV files uploaded to `raw/` are automatically converted to Parquet by a dedicated Lambda. This provides major performance and cost benefits for Athena queries.
+
+### Why Parquet?
+
+| | CSV | Parquet |
+|--|-----|---------|
+| **Storage** | Row-oriented, uncompressed | Columnar, Snappy compressed (5-10x smaller) |
+| **Query `SELECT price`** | Reads all columns | Reads only the `price` column |
+| **Types** | Everything is a string | Native int/float/string (no `CAST()` needed) |
+| **Cost** | Full table scan | Column pruning reduces scanned bytes by 90-99% |
+
+### How It Works
+
+```
+raw/{name}/file.csv
+  → S3 event triggers Parquet Converter Lambda (1024 MB, 5 min timeout)
+    → Reads CSV with awswrangler (AWS SDK for pandas layer)
+    → Infers numeric types (converts "9.99" strings to float64)
+    → Writes Snappy-compressed Parquet to tables/{name}/file.parquet
+      → S3 event triggers Crawler → Glue discovers Parquet schema
+```
+
+**Type inference:** The converter attempts to cast string columns to numeric types. If 95%+ of non-null values parse as numbers, the column is stored as `float64` in Parquet. This means Athena can aggregate without `CAST()` and Parquet stores numbers efficiently.
+
+**Already-Parquet files** uploaded to `raw/` are copied directly to `tables/` without conversion.
 
 ---
 
@@ -668,6 +726,16 @@ To enable: add a `dynamodb` entry to `tables.json` with `tableName`, `tableArn`,
 ---
 
 ## Changelog
+
+### v2.1.0
+
+**Parquet Pipeline**
+- New `parquet_converter` Lambda: auto-converts CSV/JSON uploads in `raw/` to Snappy-compressed Parquet in `tables/`
+- Smart type inference: converts numeric string columns to `float64` (95% threshold)
+- AWS SDK for pandas (awswrangler) Lambda layer for efficient S3 I/O
+- Already-Parquet files pass through directly
+- Raw file lifecycle: auto-expires after 30 days
+- 9 new tests for type inference and conversion utilities
 
 ### v2.0.0
 

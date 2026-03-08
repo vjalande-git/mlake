@@ -59,6 +59,11 @@ export class MlcDataLakeStack extends cdk.Stack {
           prefix: "athena-results/",
           expiration: cdk.Duration.days(7),
         },
+        {
+          id: "expire-raw-uploads",
+          prefix: "raw/",
+          expiration: cdk.Duration.days(30),
+        },
       ],
       encryption: s3.BucketEncryption.S3_MANAGED,
     });
@@ -157,6 +162,40 @@ export class MlcDataLakeStack extends cdk.Stack {
       s3.EventType.OBJECT_CREATED,
       new s3n.LambdaDestination(crawlerTriggerFn),
       { prefix: "tables/" }
+    );
+
+    // ===== Lambda: Parquet Converter (raw/ → tables/ as Parquet) =====
+    // Uses the AWS SDK for pandas (awswrangler) managed Lambda layer
+    // Layer ARN format: arn:aws:lambda:{region}:336392948345:layer:AWSSDKPandas-Python312:*
+    const awsSdkPandasLayer = lambda.LayerVersion.fromLayerVersionArn(
+      this,
+      "AwsSdkPandasLayer",
+      `arn:aws:lambda:${this.region}:336392948345:layer:AWSSDKPandas-Python312:15`
+    );
+
+    const parquetConverterFn = new lambda.Function(this, "ParquetConverter", {
+      functionName: `${PROJECT}-parquet-converter`,
+      runtime: LAMBDA_PYTHON_RUNTIME,
+      handler: "handler.handler",
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, "../../lambdas/parquet_converter")
+      ),
+      layers: [awsSdkPandasLayer],
+      timeout: cdk.Duration.minutes(5),
+      memorySize: 1024,
+      environment: {
+        DATA_LAKE_BUCKET: dataLakeBucket.bucketName,
+      },
+      logRetention: logs.RetentionDays.TWO_WEEKS,
+    });
+
+    dataLakeBucket.grantReadWrite(parquetConverterFn);
+
+    // S3 event: any file created under raw/ triggers the Parquet converter
+    dataLakeBucket.addEventNotification(
+      s3.EventType.OBJECT_CREATED,
+      new s3n.LambdaDestination(parquetConverterFn),
+      { prefix: "raw/" }
     );
 
     // ===== Athena: Workgroup =====
@@ -329,9 +368,13 @@ export class MlcDataLakeStack extends cdk.Stack {
     new cdk.CfnOutput(this, "ApiEndpoint", {
       value: api.url,
     });
-    new cdk.CfnOutput(this, "UploadCommand", {
-      value: `aws s3 cp my-file.csv s3://${dataLakeBucket.bucketName}/tables/{table-name}/`,
-      description: "Upload a CSV to a table folder to trigger crawling",
+    new cdk.CfnOutput(this, "UploadCsvCommand", {
+      value: `aws s3 cp my-file.csv s3://${dataLakeBucket.bucketName}/raw/{table-name}/`,
+      description: "Upload a CSV to raw/ for auto-conversion to Parquet",
+    });
+    new cdk.CfnOutput(this, "UploadParquetCommand", {
+      value: `aws s3 cp my-file.parquet s3://${dataLakeBucket.bucketName}/tables/{table-name}/`,
+      description: "Upload Parquet directly to tables/ for immediate crawling",
     });
   }
 }

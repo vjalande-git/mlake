@@ -23,6 +23,7 @@ lint: ## Run linting checks
 	python3 -m py_compile lambdas/initial_loader/handler.py
 	python3 -m py_compile lambdas/shared/dynamodb_utils.py
 	python3 -m py_compile lambdas/shared/retry.py
+	python3 -m py_compile lambdas/parquet_converter/handler.py
 
 synth: ## Synthesize CDK stack (no deploy)
 	cd infra && npx cdk synth
