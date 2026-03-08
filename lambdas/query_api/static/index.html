@@ -1,0 +1,701 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>MLC Data Lake</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+      background: #0f1117;
+      color: #e1e4e8;
+      min-height: 100vh;
+    }
+
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      padding: 40px 24px;
+    }
+
+    header {
+      margin-bottom: 32px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+    }
+
+    header h1 {
+      font-size: 24px;
+      font-weight: 600;
+      color: #f0f0f0;
+      letter-spacing: -0.5px;
+    }
+
+    header p {
+      color: #7a8190;
+      font-size: 14px;
+      margin-top: 4px;
+    }
+
+    .header-actions {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .icon-btn {
+      padding: 6px 12px;
+      background: #1a1d27;
+      border: 1px solid #2d3140;
+      border-radius: 6px;
+      color: #7a8190;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .icon-btn:hover { border-color: #4f8ff7; color: #e1e4e8; }
+
+    /* Query input */
+    .query-section {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 32px;
+    }
+
+    .query-input {
+      flex: 1;
+      padding: 12px 16px;
+      background: #1a1d27;
+      border: 1px solid #2d3140;
+      border-radius: 8px;
+      color: #e1e4e8;
+      font-size: 15px;
+      font-family: inherit;
+      outline: none;
+      transition: border-color 0.2s;
+    }
+
+    .query-input:focus {
+      border-color: #4f8ff7;
+    }
+
+    .query-input::placeholder {
+      color: #4a4f5e;
+    }
+
+    .query-btn {
+      padding: 12px 28px;
+      background: #4f8ff7;
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      font-size: 14px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.2s;
+      white-space: nowrap;
+    }
+
+    .query-btn:hover { background: #3a7be0; }
+    .query-btn:disabled { background: #2d3140; color: #4a4f5e; cursor: not-allowed; }
+
+    /* Steps */
+    .steps {
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    .step {
+      background: #1a1d27;
+      border: 1px solid #2d3140;
+      border-radius: 10px;
+      overflow: hidden;
+      display: none;
+    }
+
+    .step.visible { display: block; }
+
+    .step-header {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      padding: 14px 18px;
+      border-bottom: 1px solid #2d3140;
+    }
+
+    .step-number {
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 600;
+    }
+
+    .step-number.pending { background: #2d3140; color: #7a8190; }
+    .step-number.active { background: #4f8ff7; color: #fff; }
+    .step-number.done { background: #2ea043; color: #fff; }
+    .step-number.error { background: #da3633; color: #fff; }
+
+    .step-title {
+      font-size: 13px;
+      font-weight: 500;
+      color: #b0b8c4;
+    }
+
+    .step-time {
+      margin-left: auto;
+      font-size: 12px;
+      color: #4a4f5e;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+    }
+
+    .step-body {
+      padding: 16px 18px;
+    }
+
+    /* SQL display */
+    .sql-block {
+      background: #12141c;
+      border: 1px solid #2d3140;
+      border-radius: 6px;
+      padding: 14px 16px;
+      font-family: 'SF Mono', 'Fira Code', 'Cascadia Code', monospace;
+      font-size: 13px;
+      line-height: 1.6;
+      color: #a8d4ff;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-x: auto;
+    }
+
+    /* Results table */
+    .results-table-wrap {
+      overflow-x: auto;
+      border: 1px solid #2d3140;
+      border-radius: 6px;
+    }
+
+    .results-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .results-table th {
+      background: #12141c;
+      padding: 10px 14px;
+      text-align: left;
+      font-weight: 500;
+      color: #7a8190;
+      border-bottom: 1px solid #2d3140;
+      white-space: nowrap;
+      position: sticky;
+      top: 0;
+    }
+
+    .results-table td {
+      padding: 9px 14px;
+      border-bottom: 1px solid #1e212d;
+      color: #c9cdd5;
+      max-width: 300px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .results-table tr:last-child td { border-bottom: none; }
+    .results-table tr:hover td { background: #1e212d; }
+
+    .results-meta {
+      display: flex;
+      gap: 20px;
+      margin-top: 12px;
+      font-size: 12px;
+      color: #4a4f5e;
+    }
+
+    /* JSON toggle */
+    .json-toggle {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 12px;
+    }
+
+    .toggle-btn {
+      padding: 5px 14px;
+      background: transparent;
+      border: 1px solid #2d3140;
+      border-radius: 5px;
+      color: #7a8190;
+      font-size: 12px;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+
+    .toggle-btn.active {
+      background: #2d3140;
+      color: #e1e4e8;
+      border-color: #4a4f5e;
+    }
+
+    .json-block {
+      background: #12141c;
+      border: 1px solid #2d3140;
+      border-radius: 6px;
+      padding: 14px 16px;
+      font-family: 'SF Mono', 'Fira Code', monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      color: #8bc78b;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 500px;
+      overflow-y: auto;
+    }
+
+    /* Loading spinner */
+    .spinner {
+      display: inline-block;
+      width: 16px;
+      height: 16px;
+      border: 2px solid #2d3140;
+      border-top-color: #4f8ff7;
+      border-radius: 50%;
+      animation: spin 0.6s linear infinite;
+    }
+
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    .error-msg {
+      color: #f0883e;
+      font-size: 13px;
+      padding: 10px 14px;
+      background: #261d0f;
+      border: 1px solid #3d2e12;
+      border-radius: 6px;
+    }
+
+    /* Tables sidebar */
+    .tables-bar {
+      display: flex;
+      gap: 8px;
+      margin-bottom: 24px;
+      flex-wrap: wrap;
+      align-items: center;
+    }
+
+    .table-chip {
+      padding: 5px 12px;
+      background: #1a1d27;
+      border: 1px solid #2d3140;
+      border-radius: 16px;
+      font-size: 12px;
+      color: #7a8190;
+      cursor: default;
+    }
+
+    .table-chip .dot {
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      margin-right: 6px;
+    }
+
+    .dot.dynamodb { background: #f0883e; }
+    .dot.s3 { background: #4f8ff7; }
+
+    .tables-count {
+      font-size: 11px;
+      color: #4a4f5e;
+      margin-left: 4px;
+    }
+
+    /* History panel */
+    .history-panel {
+      display: none;
+      background: #1a1d27;
+      border: 1px solid #2d3140;
+      border-radius: 10px;
+      margin-bottom: 24px;
+      padding: 16px 18px;
+    }
+
+    .history-panel.visible { display: block; }
+
+    .history-panel h3 {
+      font-size: 14px;
+      font-weight: 500;
+      color: #b0b8c4;
+      margin-bottom: 12px;
+    }
+
+    .history-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 8px 0;
+      border-bottom: 1px solid #1e212d;
+      cursor: pointer;
+      transition: background 0.1s;
+    }
+
+    .history-item:last-child { border-bottom: none; }
+    .history-item:hover { background: #1e212d; margin: 0 -18px; padding: 8px 18px; }
+
+    .history-question {
+      font-size: 13px;
+      color: #c9cdd5;
+      flex: 1;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .history-meta {
+      font-size: 11px;
+      color: #4a4f5e;
+      margin-left: 16px;
+      white-space: nowrap;
+    }
+
+    .history-error { color: #da3633; }
+
+    /* Toast notification */
+    .toast {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      padding: 10px 18px;
+      background: #2ea043;
+      color: #fff;
+      border-radius: 8px;
+      font-size: 13px;
+      opacity: 0;
+      transition: opacity 0.3s;
+      pointer-events: none;
+      z-index: 100;
+    }
+
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <div>
+        <h1>MLC Data Lake</h1>
+        <p>Query your data in plain English</p>
+      </div>
+      <div class="header-actions">
+        <button class="icon-btn" onclick="toggleHistory()" title="Query history">History</button>
+        <button class="icon-btn" onclick="refreshCache()" title="Refresh schema cache">Refresh Cache</button>
+      </div>
+    </header>
+
+    <div id="tables-bar" class="tables-bar"></div>
+
+    <div id="history-panel" class="history-panel">
+      <h3>Recent Queries</h3>
+      <div id="history-list"></div>
+    </div>
+
+    <div class="query-section">
+      <input
+        type="text"
+        id="query-input"
+        class="query-input"
+        placeholder="e.g. Show me the top 10 offers by selling price in UK marketplace"
+        autocomplete="off"
+        maxlength="2000"
+      />
+      <button id="query-btn" class="query-btn" onclick="runQuery()">Query</button>
+    </div>
+
+    <div class="steps">
+      <!-- Step 1: Generating SQL -->
+      <div id="step-1" class="step">
+        <div class="step-header">
+          <div id="step-1-num" class="step-number active">1</div>
+          <span class="step-title">Generating SQL from your question</span>
+          <span id="step-1-time" class="step-time"></span>
+        </div>
+        <div class="step-body">
+          <div id="step-1-content"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- Step 2: Executing query -->
+      <div id="step-2" class="step">
+        <div class="step-header">
+          <div id="step-2-num" class="step-number pending">2</div>
+          <span class="step-title">Executing query on Athena</span>
+          <span id="step-2-time" class="step-time"></span>
+        </div>
+        <div class="step-body">
+          <div id="step-2-content"><span class="spinner"></span></div>
+        </div>
+      </div>
+
+      <!-- Step 3: Results -->
+      <div id="step-3" class="step">
+        <div class="step-header">
+          <div id="step-3-num" class="step-number pending">3</div>
+          <span class="step-title">Results</span>
+          <span id="step-3-time" class="step-time"></span>
+        </div>
+        <div class="step-body">
+          <div id="step-3-content"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+
+  <script>
+    const API_BASE = window.location.href.replace(/\/+$/, '');
+
+    // Load tables on page load
+    (async function loadTables() {
+      try {
+        const res = await fetch(`${API_BASE}/tables`);
+        const data = await res.json();
+        const bar = document.getElementById('tables-bar');
+        const tables = data.tables || [];
+        tables.forEach(t => {
+          const chip = document.createElement('span');
+          chip.className = 'table-chip';
+          const sourceType = t.source_type || 'unknown';
+          const colCount = (t.columns || []).length;
+          chip.innerHTML = `<span class="dot ${sourceType}"></span>${t.name} <span class="tables-count">(${colCount} cols)</span>`;
+          bar.appendChild(chip);
+        });
+      } catch (e) {
+        // Tables bar is optional, fail silently
+      }
+    })();
+
+    // Enter key submits
+    document.getElementById('query-input').addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        runQuery();
+      }
+    });
+
+    async function runQuery() {
+      const input = document.getElementById('query-input');
+      const btn = document.getElementById('query-btn');
+      const question = input.value.trim();
+      if (!question) return;
+
+      btn.disabled = true;
+      btn.textContent = 'Running...';
+
+      // Reset steps
+      resetSteps();
+      showStep(1, 'active');
+
+      const t0 = performance.now();
+
+      try {
+        const res = await fetch(`${API_BASE}/query`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ question }),
+        });
+
+        const t1 = performance.now();
+        const data = await res.json();
+
+        if (!res.ok) {
+          showStep(1, 'error');
+          setStepContent(1, `<div class="error-msg">${escapeHtml(data.detail || 'Request failed')}</div>`);
+          return;
+        }
+
+        // Step 1 done: show SQL
+        const sqlTime = ((t1 - t0) / 1000).toFixed(1);
+        completeStep(1, sqlTime);
+        setStepContent(1, `<div class="sql-block">${escapeHtml(data.sql)}</div>`);
+
+        // Step 2: execution
+        showStep(2, 'active');
+
+        if (data.error) {
+          completeStep(2, sqlTime, 'error');
+          setStepContent(2, `<div class="error-msg">${escapeHtml(data.error)}</div>`);
+          return;
+        }
+
+        const execTime = data.execution_time_ms ? `${(data.execution_time_ms / 1000).toFixed(1)}` : sqlTime;
+        completeStep(2, execTime);
+        setStepContent(2, `<span style="color:#2ea043; font-size:13px;">Query executed successfully</span>`);
+
+        // Step 3: results
+        showStep(3, 'done');
+        completeStep(3, sqlTime);
+        renderResults(data, 3);
+
+      } catch (err) {
+        showStep(1, 'error');
+        setStepContent(1, `<div class="error-msg">Network error: ${escapeHtml(err.message)}</div>`);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = 'Query';
+      }
+    }
+
+    function renderResults(data, stepNum) {
+      const columns = data.columns || [];
+      const rows = data.rows || [];
+
+      let html = `
+        <div class="json-toggle">
+          <button class="toggle-btn active" onclick="showView(this, 'table', ${stepNum})">Table</button>
+          <button class="toggle-btn" onclick="showView(this, 'json', ${stepNum})">JSON</button>
+        </div>
+        <div id="view-table-${stepNum}">
+      `;
+
+      if (rows.length === 0) {
+        html += `<div style="color:#7a8190; font-size:13px; padding:10px 0;">No results returned.</div>`;
+      } else {
+        html += `<div class="results-table-wrap"><table class="results-table"><thead><tr>`;
+        columns.forEach(c => { html += `<th>${escapeHtml(c)}</th>`; });
+        html += `</tr></thead><tbody>`;
+        rows.forEach(row => {
+          html += '<tr>';
+          columns.forEach(c => {
+            const val = row[c] != null ? String(row[c]) : '';
+            html += `<td title="${escapeHtml(val)}">${escapeHtml(val)}</td>`;
+          });
+          html += '</tr>';
+        });
+        html += `</tbody></table></div>`;
+      }
+
+      html += `
+          <div class="results-meta">
+            <span>${data.row_count} row${data.row_count !== 1 ? 's' : ''}</span>
+            <span>${columns.length} column${columns.length !== 1 ? 's' : ''}</span>
+          </div>
+        </div>
+        <div id="view-json-${stepNum}" style="display:none;">
+          <div class="json-block">${escapeHtml(JSON.stringify(rows, null, 2))}</div>
+        </div>
+      `;
+
+      setStepContent(stepNum, html);
+    }
+
+    function showView(btn, view, stepNum) {
+      btn.parentElement.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById(`view-table-${stepNum}`).style.display = view === 'table' ? 'block' : 'none';
+      document.getElementById(`view-json-${stepNum}`).style.display = view === 'json' ? 'block' : 'none';
+    }
+
+    function resetSteps() {
+      [1, 2, 3].forEach(i => {
+        document.getElementById(`step-${i}`).classList.remove('visible');
+        document.getElementById(`step-${i}-num`).className = 'step-number pending';
+        document.getElementById(`step-${i}-time`).textContent = '';
+        setStepContent(i, '<span class="spinner"></span>');
+      });
+    }
+
+    function showStep(n, state) {
+      document.getElementById(`step-${n}`).classList.add('visible');
+      document.getElementById(`step-${n}-num`).className = `step-number ${state}`;
+    }
+
+    function completeStep(n, timeStr, state = 'done') {
+      document.getElementById(`step-${n}-num`).className = `step-number ${state}`;
+      document.getElementById(`step-${n}-time`).textContent = `${timeStr}s`;
+    }
+
+    function setStepContent(n, html) {
+      document.getElementById(`step-${n}-content`).innerHTML = html;
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    // --- History ---
+
+    async function toggleHistory() {
+      const panel = document.getElementById('history-panel');
+      if (panel.classList.contains('visible')) {
+        panel.classList.remove('visible');
+        return;
+      }
+
+      try {
+        const res = await fetch(`${API_BASE}/history?limit=10`);
+        const data = await res.json();
+        const list = document.getElementById('history-list');
+        const queries = data.queries || [];
+
+        if (queries.length === 0) {
+          list.innerHTML = '<div style="color:#4a4f5e; font-size:13px;">No queries yet.</div>';
+        } else {
+          list.innerHTML = queries.map(q => {
+            const time = new Date(q.timestamp * 1000).toLocaleTimeString();
+            const meta = q.error
+              ? `<span class="history-meta history-error">Error</span>`
+              : `<span class="history-meta">${q.row_count} rows | ${q.elapsed_ms}ms</span>`;
+            return `<div class="history-item" onclick="rerunQuestion('${escapeHtml(q.question.replace(/'/g, "\\'"))}')">
+              <span class="history-question">${escapeHtml(q.question)}</span>
+              <span class="history-meta">${time}</span>
+              ${meta}
+            </div>`;
+          }).join('');
+        }
+
+        panel.classList.add('visible');
+      } catch (e) {
+        showToast('Failed to load history');
+      }
+    }
+
+    function rerunQuestion(question) {
+      document.getElementById('query-input').value = question;
+      document.getElementById('history-panel').classList.remove('visible');
+      runQuery();
+    }
+
+    // --- Cache refresh ---
+
+    async function refreshCache() {
+      try {
+        await fetch(`${API_BASE}/cache/invalidate`, { method: 'POST' });
+        showToast('Schema cache refreshed');
+      } catch (e) {
+        showToast('Failed to refresh cache');
+      }
+    }
+
+    // --- Toast ---
+
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.classList.add('show');
+      setTimeout(() => toast.classList.remove('show'), 2000);
+    }
+  </script>
+</body>
+</html>

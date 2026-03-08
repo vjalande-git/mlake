@@ -1,0 +1,39 @@
+[
+  {
+    "type": "s3",
+    "name": "order-reports",
+    "format": "csv",
+    "columnDescriptions": {}
+  },
+  {
+    "type": "s3",
+    "name": "brand-sales",
+    "format": "csv",
+    "columnDescriptions": {}
+  },
+  {
+    "type": "s3",
+    "name": "margin-pricing",
+    "format": "csv",
+    "columnDescriptions": {
+      "offer_sku": "SKU of the offer",
+      "parent_sku": "Parent SKU grouping variants",
+      "product_id": "Amazon ASIN",
+      "marketplace": "Amazon marketplace (e.g. AMAZON_BELGIUM)",
+      "price": "Current listing price",
+      "curation_price": "Curated recommended price",
+      "curation_gp3__": "Curation gross profit 3 percentage",
+      "target_price": "Algorithm target price",
+      "target_gp3": "Target gross profit 3",
+      "current_price": "Current active price",
+      "current_gp3": "Current gross profit 3",
+      "cost": "Product cost",
+      "total_costs": "Total costs including fees",
+      "cogs": "Cost of goods sold",
+      "marketplace_fees": "Amazon marketplace fees",
+      "fulfillment___delivery": "Fulfillment and delivery cost",
+      "marketing": "Marketing spend",
+      "tax_rate____": "Tax rate percentage"
+    }
+  }
+]

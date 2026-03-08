@@ -1,0 +1,16 @@
+node_modules/
+cdk.out/
+__pycache__/
+*.pyc
+.venv/
+*.egg-info/
+dist/
+.pytest_cache/
+.env
+*.js
+!jest.config.js
+*.d.ts
+htmlcov/
+.coverage
+*.egg
+.mypy_cache/

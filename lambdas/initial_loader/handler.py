@@ -1,0 +1,90 @@
+"""
+Initial full-load from DynamoDB table to S3.
+
+Scans the entire DynamoDB table and writes all items to S3
+as JSON Lines files, partitioned by date. This is used for
+the initial backfill before DynamoDB Streams takes over for
+real-time sync.
+
+Invoked as a Lambda (or can run locally) with input:
+{
+    "table_name": "ItemsTable",
+    "s3_prefix": "items-table",
+    "batch_size": 1000
+}
+"""
+
+import os
+import sys
+import logging
+from datetime import datetime, timezone
+
+import boto3
+
+# Add shared module to path
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "shared"))
+from dynamodb_utils import deserialize_dynamodb_item, serialize_to_jsonl
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+s3 = boto3.client("s3")
+dynamodb = boto3.client("dynamodb")
+
+BUCKET = os.environ["DATA_LAKE_BUCKET"]
+
+
+def handler(event, context):
+    table_name = event["table_name"]
+    s3_prefix = event.get("s3_prefix", table_name)
+    batch_size = event.get("batch_size", 1000)
+
+    if batch_size < 1 or batch_size > 10000:
+        return {"statusCode": 400, "error": "batch_size must be between 1 and 10000"}
+
+    now = datetime.now(timezone.utc)
+    base_prefix = f"tables/{s3_prefix}/year={now.year}/month={now.month:02d}/day={now.day:02d}"
+
+    paginator = dynamodb.get_paginator("scan")
+    page_iterator = paginator.paginate(
+        TableName=table_name,
+        PaginationConfig={"PageSize": batch_size},
+    )
+
+    total_items = 0
+    file_index = 0
+
+    for page in page_iterator:
+        items = page.get("Items", [])
+        if not items:
+            continue
+
+        deserialized = []
+        for raw_item in items:
+            item = deserialize_dynamodb_item(raw_item)
+            item["_event_type"] = "INITIAL_LOAD"
+            item["_event_timestamp"] = int(now.timestamp())
+            deserialized.append(item)
+
+        key = f"{base_prefix}/initial-load-{file_index:06d}.jsonl"
+        body = serialize_to_jsonl(deserialized)
+
+        s3.put_object(
+            Bucket=BUCKET,
+            Key=key,
+            Body=body.encode("utf-8"),
+            ContentType="application/x-ndjson",
+        )
+
+        total_items += len(deserialized)
+        file_index += 1
+        logger.info(f"Wrote batch {file_index}: {len(deserialized)} items to s3://{BUCKET}/{key}")
+
+    logger.info(f"Initial load complete: {total_items} items in {file_index} files for table={table_name}")
+
+    return {
+        "statusCode": 200,
+        "table_name": table_name,
+        "total_items": total_items,
+        "files_written": file_index,
+    }

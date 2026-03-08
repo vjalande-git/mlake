@@ -1,0 +1,88 @@
+"""
+DynamoDB Streams -> S3 real-time sync processor.
+
+Receives DynamoDB Stream events, deserializes the items,
+and writes them as JSON Lines to S3, partitioned by date.
+
+Each record contains the full item image (INSERT/MODIFY) or
+a tombstone marker (REMOVE) for downstream query engines.
+"""
+
+import os
+import sys
+import time
+import logging
+from datetime import datetime, timezone
+
+import boto3
+
+# Add shared module to path
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "shared"))
+from dynamodb_utils import deserialize_dynamodb_item, serialize_to_jsonl
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+s3 = boto3.client("s3")
+
+BUCKET = os.environ["DATA_LAKE_BUCKET"]
+TABLE_PREFIX_MAP = os.environ.get("TABLE_PREFIX_MAP", "{}")
+
+
+def _get_prefix_map() -> dict:
+    import json
+    return json.loads(TABLE_PREFIX_MAP)
+
+
+def handler(event, context):
+    """Process DynamoDB Stream records and write to S3."""
+    prefix_map = _get_prefix_map()
+    records_by_table: dict[str, list[dict]] = {}
+
+    for record in event.get("Records", []):
+        event_source_arn = record.get("eventSourceARN", "")
+        table_name = event_source_arn.split("/")[1] if "/" in event_source_arn else "unknown"
+        event_name = record["eventName"]  # INSERT, MODIFY, REMOVE
+
+        item = {}
+        if event_name in ("INSERT", "MODIFY"):
+            raw = record["dynamodb"].get("NewImage", {})
+            item = deserialize_dynamodb_item(raw)
+        elif event_name == "REMOVE":
+            raw = record["dynamodb"].get("Keys", {})
+            item = deserialize_dynamodb_item(raw)
+
+        enriched = {
+            "_event_type": event_name,
+            "_event_timestamp": record["dynamodb"].get("ApproximateCreationDateTime", 0),
+            "_sequence_number": record["dynamodb"].get("SequenceNumber", ""),
+            **item,
+        }
+
+        records_by_table.setdefault(table_name, []).append(enriched)
+
+    now = datetime.now(timezone.utc)
+    written = 0
+
+    for table_name, items in records_by_table.items():
+        prefix = prefix_map.get(table_name, table_name)
+        key = (
+            f"tables/{prefix}/"
+            f"year={now.year}/month={now.month:02d}/day={now.day:02d}/"
+            f"hour={now.hour:02d}/"
+            f"{now.strftime('%Y%m%dT%H%M%S')}-{int(time.time() * 1000)}.jsonl"
+        )
+
+        body = serialize_to_jsonl(items)
+
+        s3.put_object(
+            Bucket=BUCKET,
+            Key=key,
+            Body=body.encode("utf-8"),
+            ContentType="application/x-ndjson",
+        )
+
+        written += len(items)
+        logger.info(f"Wrote {len(items)} records for table={table_name} to s3://{BUCKET}/{key}")
+
+    return {"statusCode": 200, "records_processed": written}

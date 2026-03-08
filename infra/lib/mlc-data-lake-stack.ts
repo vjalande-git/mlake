@@ -1,0 +1,337 @@
+import * as cdk from "aws-cdk-lib";
+import * as s3 from "aws-cdk-lib/aws-s3";
+import * as s3n from "aws-cdk-lib/aws-s3-notifications";
+import * as lambda from "aws-cdk-lib/aws-lambda";
+import * as iam from "aws-cdk-lib/aws-iam";
+import * as glue from "aws-cdk-lib/aws-glue";
+import * as athena from "aws-cdk-lib/aws-athena";
+import * as apigateway from "aws-cdk-lib/aws-apigateway";
+import * as logs from "aws-cdk-lib/aws-logs";
+import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import { Construct } from "constructs";
+import * as path from "path";
+import * as fs from "fs";
+
+// ===== Constants =====
+const PROJECT = "mlc-data-lake";
+const GLUE_DATABASE = "mlc_data_lake";
+const ATHENA_SCAN_CUTOFF_BYTES = 10_000_000_000; // 10 GB
+const LAMBDA_PYTHON_RUNTIME = lambda.Runtime.PYTHON_3_12;
+
+interface S3Source {
+  type: "s3";
+  name: string;
+  format: "csv" | "json" | "parquet";
+  columnDescriptions?: Record<string, string>;
+}
+
+export class MlcDataLakeStack extends cdk.Stack {
+  constructor(scope: Construct, id: string, props?: cdk.StackProps) {
+    super(scope, id, props);
+
+    // ===== Tags =====
+    cdk.Tags.of(this).add("Project", PROJECT);
+    cdk.Tags.of(this).add("ManagedBy", "CDK");
+
+    // ===== Load config =====
+    const configPath = path.join(__dirname, "../../tables.json");
+    const sources: S3Source[] = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+
+    // ===== S3: Data Lake Bucket =====
+    const dataLakeBucket = new s3.Bucket(this, "DataLakeBucket", {
+      bucketName: `${PROJECT}-${this.account}`,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      versioned: false,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      enforceSSL: true,
+      lifecycleRules: [
+        {
+          id: "transition-to-ia",
+          transitions: [
+            {
+              storageClass: s3.StorageClass.INFREQUENT_ACCESS,
+              transitionAfter: cdk.Duration.days(90),
+            },
+          ],
+        },
+        {
+          id: "expire-athena-results",
+          prefix: "athena-results/",
+          expiration: cdk.Duration.days(7),
+        },
+      ],
+      encryption: s3.BucketEncryption.S3_MANAGED,
+    });
+
+    // ===== Glue: Data Catalog Database =====
+    new glue.CfnDatabase(this, "GlueDatabase", {
+      catalogId: this.account,
+      databaseInput: {
+        name: GLUE_DATABASE,
+        description: "MLC Data Lake - S3 data sources with NLQ",
+      },
+    });
+
+    // ===== Glue: Crawler Role =====
+    const crawlerRole = new iam.Role(this, "GlueCrawlerRole", {
+      assumedBy: new iam.ServicePrincipal("glue.amazonaws.com"),
+      managedPolicies: [
+        iam.ManagedPolicy.fromAwsManagedPolicyName("service-role/AWSGlueServiceRole"),
+      ],
+    });
+    dataLakeBucket.grantRead(crawlerRole);
+
+    // ===== Glue: CSV Classifier (ensures header row is recognized) =====
+    const csvClassifier = new glue.CfnClassifier(this, "CsvClassifier", {
+      csvClassifier: {
+        name: `${PROJECT}-csv-with-headers`,
+        containsHeader: "PRESENT",
+        delimiter: ",",
+        quoteSymbol: "\"",
+      },
+    });
+
+    // ===== Glue: One crawler per table (folder) =====
+    const crawlerMap: Record<string, string> = {};
+
+    for (const source of sources) {
+      const crawlerName = `${PROJECT}-${source.name}`;
+      crawlerMap[source.name] = crawlerName;
+
+      const crawler = new glue.CfnCrawler(this, `Crawler-${source.name}`, {
+        name: crawlerName,
+        role: crawlerRole.roleArn,
+        databaseName: GLUE_DATABASE,
+        classifiers: [`${PROJECT}-csv-with-headers`],
+        targets: {
+          s3Targets: [
+            { path: `s3://${dataLakeBucket.bucketName}/tables/${source.name}/` },
+          ],
+        },
+        schemaChangePolicy: {
+          updateBehavior: "UPDATE_IN_DATABASE",
+          deleteBehavior: "DELETE_FROM_DATABASE",
+        },
+        recrawlPolicy: {
+          recrawlBehavior: "CRAWL_EVERYTHING",
+        },
+        configuration: JSON.stringify({
+          Version: 1.0,
+          Grouping: { TableGroupingPolicy: "CombineCompatibleSchemas" },
+          CrawlerOutput: {
+            Tables: { AddOrUpdateBehavior: "MergeNewColumns" },
+          },
+        }),
+        tags: { Project: PROJECT },
+      });
+      crawler.addDependency(csvClassifier);
+    }
+
+    // ===== Lambda: Crawler Trigger (S3 event → start crawler) =====
+    const crawlerTriggerFn = new lambda.Function(this, "CrawlerTrigger", {
+      functionName: `${PROJECT}-crawler-trigger`,
+      runtime: LAMBDA_PYTHON_RUNTIME,
+      handler: "handler.handler",
+      code: lambda.Code.fromAsset(
+        path.join(__dirname, "../../lambdas/crawler_trigger")
+      ),
+      timeout: cdk.Duration.seconds(30),
+      memorySize: 128,
+      environment: {
+        CRAWLER_MAP: JSON.stringify(crawlerMap),
+      },
+      logRetention: logs.RetentionDays.TWO_WEEKS,
+    });
+
+    crawlerTriggerFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["glue:StartCrawler"],
+        resources: sources.map(
+          (s) => `arn:aws:glue:${this.region}:${this.account}:crawler/${PROJECT}-${s.name}`
+        ),
+      })
+    );
+
+    // S3 event: any file created under tables/ triggers the crawler
+    dataLakeBucket.addEventNotification(
+      s3.EventType.OBJECT_CREATED,
+      new s3n.LambdaDestination(crawlerTriggerFn),
+      { prefix: "tables/" }
+    );
+
+    // ===== Athena: Workgroup =====
+    new athena.CfnWorkGroup(this, "AthenaWorkgroup", {
+      name: PROJECT,
+      state: "ENABLED",
+      workGroupConfiguration: {
+        resultConfiguration: {
+          outputLocation: `s3://${dataLakeBucket.bucketName}/athena-results/`,
+          encryptionConfiguration: { encryptionOption: "SSE_S3" },
+        },
+        enforceWorkGroupConfiguration: true,
+        publishCloudWatchMetricsEnabled: true,
+        bytesScannedCutoffPerQuery: ATHENA_SCAN_CUTOFF_BYTES,
+      },
+      tags: [{ key: "Project", value: PROJECT }],
+    });
+
+    // ===== Build source metadata for NLQ prompt enrichment =====
+    const sourceMetadata = sources.map((s) => ({
+      name: s.name,
+      type: s.type,
+      format: s.format,
+      columnDescriptions: s.columnDescriptions || {},
+    }));
+
+    // ===== Lambda: Query API =====
+    const queryApiCodePath = path.join(__dirname, "../../lambdas/query_api");
+    const queryApiFn = new lambda.Function(this, "QueryApi", {
+      functionName: `${PROJECT}-query-api`,
+      runtime: LAMBDA_PYTHON_RUNTIME,
+      handler: "handler.handler",
+      code: lambda.Code.fromAsset(queryApiCodePath, {
+        bundling: {
+          image: LAMBDA_PYTHON_RUNTIME.bundlingImage,
+          command: [
+            "bash",
+            "-c",
+            "pip install -r requirements.txt -t /asset-output && cp -r . /asset-output/",
+          ],
+          local: {
+            tryBundle(outputDir: string) {
+              const { execSync } = require("child_process");
+              execSync(
+                `pip3 install -r ${queryApiCodePath}/requirements.txt -t ${outputDir} --quiet --platform manylinux2014_x86_64 --only-binary=:all: --python-version 3.12 && cp -r ${queryApiCodePath}/. ${outputDir}/`
+              );
+              return true;
+            },
+          },
+        },
+      }),
+      timeout: cdk.Duration.seconds(60),
+      memorySize: 512,
+      environment: {
+        GLUE_DATABASE,
+        ATHENA_WORKGROUP: PROJECT,
+        ATHENA_OUTPUT_LOCATION: `s3://${dataLakeBucket.bucketName}/athena-results/`,
+        SOURCE_METADATA: JSON.stringify(sourceMetadata),
+        SCHEMA_CACHE_TTL: "300",
+      },
+      logRetention: logs.RetentionDays.TWO_WEEKS,
+    });
+
+    // Grant Bedrock invoke access for Claude (inference profiles route to multiple regions)
+    queryApiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: ["bedrock:InvokeModel"],
+        resources: [
+          "arn:aws:bedrock:*::foundation-model/anthropic.*",
+          `arn:aws:bedrock:*:${this.account}:inference-profile/*`,
+          "arn:aws:bedrock:*::inference-profile/*",
+        ],
+      })
+    );
+
+    // AWS Marketplace permissions required for Bedrock model subscriptions
+    queryApiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "aws-marketplace:ViewSubscriptions",
+          "aws-marketplace:Subscribe",
+        ],
+        resources: ["*"],
+      })
+    );
+
+    queryApiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "athena:StartQueryExecution",
+          "athena:GetQueryExecution",
+          "athena:GetQueryResults",
+          "athena:StopQueryExecution",
+        ],
+        resources: [`arn:aws:athena:${this.region}:${this.account}:workgroup/${PROJECT}`],
+      })
+    );
+
+    queryApiFn.addToRolePolicy(
+      new iam.PolicyStatement({
+        actions: [
+          "glue:GetDatabase",
+          "glue:GetDatabases",
+          "glue:GetTable",
+          "glue:GetTables",
+          "glue:GetPartitions",
+        ],
+        resources: [
+          `arn:aws:glue:${this.region}:${this.account}:catalog`,
+          `arn:aws:glue:${this.region}:${this.account}:database/${GLUE_DATABASE}`,
+          `arn:aws:glue:${this.region}:${this.account}:table/${GLUE_DATABASE}/*`,
+        ],
+      })
+    );
+
+    dataLakeBucket.grantReadWrite(queryApiFn);
+
+    // ===== CloudWatch Alarms =====
+    const queryApiErrors = queryApiFn.metricErrors({
+      period: cdk.Duration.minutes(5),
+    });
+    new cloudwatch.Alarm(this, "QueryApiErrorAlarm", {
+      metric: queryApiErrors,
+      threshold: 10,
+      evaluationPeriods: 2,
+      alarmDescription: `${PROJECT} Query API error rate exceeds threshold`,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+    });
+
+    const queryApiDuration = queryApiFn.metricDuration({
+      period: cdk.Duration.minutes(5),
+      statistic: "p99",
+    });
+    new cloudwatch.Alarm(this, "QueryApiLatencyAlarm", {
+      metric: queryApiDuration,
+      threshold: 30000, // 30s
+      evaluationPeriods: 3,
+      alarmDescription: `${PROJECT} Query API p99 latency exceeds 30s`,
+      comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
+    });
+
+    // ===== API Gateway =====
+    const api = new apigateway.RestApi(this, "DataLakeApi", {
+      restApiName: PROJECT,
+      description: "MLC Data Lake - Natural Language Query API",
+      deployOptions: {
+        stageName: "v1",
+        throttlingRateLimit: 50,
+        throttlingBurstLimit: 100,
+      },
+    });
+
+    const lambdaIntegration = new apigateway.LambdaIntegration(queryApiFn);
+
+    api.root.addMethod("GET", lambdaIntegration); // GUI
+    api.root.addResource("health").addMethod("GET", lambdaIntegration);
+    const healthResource = api.root.getResource("health")!;
+    healthResource.addResource("deep").addMethod("GET", lambdaIntegration);
+    const tablesResource = api.root.addResource("tables");
+    tablesResource.addMethod("GET", lambdaIntegration);
+    api.root.addResource("query").addMethod("POST", lambdaIntegration);
+    api.root.addResource("history").addMethod("GET", lambdaIntegration);
+    const cacheResource = api.root.addResource("cache");
+    cacheResource.addResource("invalidate").addMethod("POST", lambdaIntegration);
+
+    // ===== Outputs =====
+    new cdk.CfnOutput(this, "DataLakeBucketName", {
+      value: dataLakeBucket.bucketName,
+    });
+    new cdk.CfnOutput(this, "ApiEndpoint", {
+      value: api.url,
+    });
+    new cdk.CfnOutput(this, "UploadCommand", {
+      value: `aws s3 cp my-file.csv s3://${dataLakeBucket.bucketName}/tables/{table-name}/`,
+      description: "Upload a CSV to a table folder to trigger crawling",
+    });
+  }
+}
