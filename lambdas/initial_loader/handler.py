@@ -29,18 +29,37 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 s3 = boto3.client("s3")
-dynamodb = boto3.client("dynamodb")
 
 BUCKET = os.environ["DATA_LAKE_BUCKET"]
+
+
+def _get_dynamodb_client(role_arn: str | None = None):
+    """Get a DynamoDB client, optionally assuming a cross-account role."""
+    if role_arn:
+        sts = boto3.client("sts")
+        creds = sts.assume_role(
+            RoleArn=role_arn,
+            RoleSessionName="mlc-data-lake-initial-loader",
+        )["Credentials"]
+        return boto3.client(
+            "dynamodb",
+            aws_access_key_id=creds["AccessKeyId"],
+            aws_secret_access_key=creds["SecretAccessKey"],
+            aws_session_token=creds["SessionToken"],
+        )
+    return boto3.client("dynamodb")
 
 
 def handler(event, context):
     table_name = event["table_name"]
     s3_prefix = event.get("s3_prefix", table_name)
     batch_size = event.get("batch_size", 1000)
+    role_arn = event.get("role_arn")
 
     if batch_size < 1 or batch_size > 10000:
         return {"statusCode": 400, "error": "batch_size must be between 1 and 10000"}
+
+    dynamodb = _get_dynamodb_client(role_arn)
 
     now = datetime.now(timezone.utc)
     base_prefix = f"tables/{s3_prefix}/year={now.year}/month={now.month:02d}/day={now.day:02d}"

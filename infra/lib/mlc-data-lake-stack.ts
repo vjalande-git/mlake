@@ -39,6 +39,7 @@ interface DynamoDBSource {
   tableName: string;
   tableArn: string;
   streamArn: string;
+  sourceAccountId?: string;
   primaryKey: string;
   sortKey?: string;
   columnDescriptions?: Record<string, string>;
@@ -274,6 +275,14 @@ export class MlcDataLakeStack extends cdk.Stack {
       tablePrefixMap[source.tableName] = source.name;
     }
 
+    // Split DynamoDB sources: same-account vs cross-account
+    const sameAccountDynamo = dynamoSources.filter(
+      (s) => !s.sourceAccountId || s.sourceAccountId === this.account
+    );
+    const crossAccountDynamo = dynamoSources.filter(
+      (s) => s.sourceAccountId && s.sourceAccountId !== this.account
+    );
+
     if (dynamoSources.length > 0) {
       // --- Stream Processor Lambda ---
       const streamProcessorFn = new lambda.Function(this, "StreamProcessor", {
@@ -294,8 +303,8 @@ export class MlcDataLakeStack extends cdk.Stack {
 
       dataLakeBucket.grantWrite(streamProcessorFn);
 
-      // Wire each DynamoDB stream as an event source
-      for (const source of dynamoSources) {
+      // Wire same-account DynamoDB streams directly
+      for (const source of sameAccountDynamo) {
         streamProcessorFn.addEventSource(
           new lambdaEventSources.DynamoEventSource(
             dynamodb.Table.fromTableAttributes(this, `DdbTable-${source.name}`, {
@@ -312,6 +321,45 @@ export class MlcDataLakeStack extends cdk.Stack {
             }
           )
         );
+      }
+
+      // --- Cross-account DynamoDB via EventBridge Pipes ---
+      if (crossAccountDynamo.length > 0) {
+        const sourceAccountIds = [
+          ...new Set(crossAccountDynamo.map((s) => s.sourceAccountId!)),
+        ];
+
+        // EventBridge custom bus to receive cross-account DynamoDB stream events
+        const cdcBus = new events.EventBus(this, "CdcEventBus", {
+          eventBusName: `${PROJECT}-cdc`,
+        });
+
+        // Allow source accounts to put events on this bus
+        for (const sourceAccount of sourceAccountIds) {
+          cdcBus.addToResourcePolicy(new iam.PolicyStatement({
+            sid: `Allow-${sourceAccount}`,
+            effect: iam.Effect.ALLOW,
+            principals: [new iam.AccountPrincipal(sourceAccount)],
+            actions: ["events:PutEvents"],
+            resources: [cdcBus.eventBusArn],
+          }));
+        }
+
+        // Rule: route DynamoDB CDC events to the stream processor Lambda
+        new events.Rule(this, "CdcToStreamProcessor", {
+          eventBus: cdcBus,
+          ruleName: `${PROJECT}-cdc-to-stream-processor`,
+          eventPattern: {
+            source: [`${PROJECT}.cdc`],
+          },
+          targets: [new targets.LambdaFunction(streamProcessorFn)],
+        });
+
+        // Output the bus ARN for source account pipe setup
+        new cdk.CfnOutput(this, "CdcEventBusArn", {
+          value: cdcBus.eventBusArn,
+          description: "EventBridge bus ARN for cross-account DynamoDB CDC pipes",
+        });
       }
 
       // --- Initial Loader Lambda ---
@@ -332,12 +380,27 @@ export class MlcDataLakeStack extends cdk.Stack {
 
       dataLakeBucket.grantWrite(initialLoaderFn);
 
-      // Grant DynamoDB scan access for initial load
-      for (const source of dynamoSources) {
+      // Grant DynamoDB scan access for same-account initial load
+      for (const source of sameAccountDynamo) {
         initialLoaderFn.addToRolePolicy(
           new iam.PolicyStatement({
             actions: ["dynamodb:Scan", "dynamodb:DescribeTable"],
             resources: [source.tableArn],
+          })
+        );
+      }
+
+      // Grant sts:AssumeRole for cross-account initial load
+      if (crossAccountDynamo.length > 0) {
+        const sourceAccountIds = [
+          ...new Set(crossAccountDynamo.map((s) => s.sourceAccountId!)),
+        ];
+        initialLoaderFn.addToRolePolicy(
+          new iam.PolicyStatement({
+            actions: ["sts:AssumeRole"],
+            resources: sourceAccountIds.map(
+              (acct) => `arn:aws:iam::${acct}:role/${PROJECT}-cross-account-scan`
+            ),
           })
         );
       }

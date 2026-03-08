@@ -34,12 +34,37 @@ def _get_prefix_map() -> dict:
     return json.loads(TABLE_PREFIX_MAP)
 
 
+def _extract_records(event: dict) -> list[dict]:
+    """Extract DynamoDB stream records from direct or EventBridge envelope.
+
+    Direct DynamoDB stream events have event["Records"].
+    EventBridge events (from cross-account Pipes) have event["detail"]["records"].
+    """
+    # Direct DynamoDB stream event
+    if "Records" in event:
+        return event["Records"]
+
+    # EventBridge envelope from cross-account Pipe
+    if "detail" in event:
+        detail = event["detail"]
+        # Pipes can send a batch of records in detail.records
+        if isinstance(detail, dict) and "records" in detail:
+            return detail["records"]
+        # Pipes can also send a single record as the detail
+        if isinstance(detail, dict) and "dynamodb" in detail:
+            return [detail]
+
+    return []
+
+
 def handler(event, context):
     """Process DynamoDB Stream records and write to S3."""
     prefix_map = _get_prefix_map()
     records_by_table: dict[str, list[dict]] = {}
 
-    for record in event.get("Records", []):
+    records = _extract_records(event)
+
+    for record in records:
         event_source_arn = record.get("eventSourceARN", "")
         table_name = event_source_arn.split("/")[1] if "/" in event_source_arn else "unknown"
         event_name = record["eventName"]  # INSERT, MODIFY, REMOVE
