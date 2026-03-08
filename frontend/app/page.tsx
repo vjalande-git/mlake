@@ -7,6 +7,7 @@ import { QueryInput } from "@/components/query-input";
 import { QuerySteps } from "@/components/query-steps";
 import { HistoryPanel } from "@/components/history-panel";
 import { useToast } from "@/components/toast";
+import { useAuth } from "@/components/auth-provider";
 import { runQuery as apiRunQuery, fetchHistory, invalidateCache } from "@/lib/api";
 import type { StepStatus, HistoryQuery } from "@/lib/types";
 
@@ -39,6 +40,7 @@ export default function Home() {
   const [historyLoading, setHistoryLoading] = useState(false);
 
   const { showToast } = useToast();
+  const { user, loading: authLoading } = useAuth();
 
   const updateStep = useCallback(
     (index: number, update: Partial<StepData>) => {
@@ -153,6 +155,26 @@ export default function Home() {
     },
     [executeQuery]
   );
+
+  if (authLoading) {
+    return (
+      <div className="mx-auto max-w-[1100px] px-6 py-10">
+        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} />
+        <p className="mt-12 text-center text-sm text-muted">Loading...</p>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="mx-auto max-w-[1100px] px-6 py-10">
+        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} />
+        <div className="mt-20 text-center">
+          <p className="text-lg text-muted">Sign in to query your data lake.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-[1100px] px-6 py-10">

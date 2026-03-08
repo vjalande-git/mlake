@@ -1,3 +1,4 @@
+import { fetchAuthSession } from "aws-amplify/auth";
 import type {
   TablesResponse,
   QueryResponse,
@@ -8,11 +9,31 @@ import type {
 const API_BASE =
   process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
 
+async function getAuthHeaders(): Promise<Record<string, string>> {
+  try {
+    const session = await fetchAuthSession();
+    const token = session.tokens?.idToken?.toString();
+    if (token) {
+      return { Authorization: token };
+    }
+  } catch {
+    // Not authenticated
+  }
+  return {};
+}
+
 async function request<T>(
   path: string,
   options?: RequestInit
 ): Promise<T> {
-  const res = await fetch(`${API_BASE}${path}`, options);
+  const authHeaders = await getAuthHeaders();
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers: {
+      ...authHeaders,
+      ...options?.headers,
+    },
+  });
 
   if (!res.ok) {
     const body = await res.json().catch(() => ({}));
