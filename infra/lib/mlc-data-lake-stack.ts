@@ -1,6 +1,7 @@
 import * as cdk from "aws-cdk-lib";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3n from "aws-cdk-lib/aws-s3-notifications";
+import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import * as iam from "aws-cdk-lib/aws-iam";
 import * as glue from "aws-cdk-lib/aws-glue";
@@ -8,6 +9,8 @@ import * as athena from "aws-cdk-lib/aws-athena";
 import * as apigateway from "aws-cdk-lib/aws-apigateway";
 import * as logs from "aws-cdk-lib/aws-logs";
 import * as cloudwatch from "aws-cdk-lib/aws-cloudwatch";
+import * as cloudfront from "aws-cdk-lib/aws-cloudfront";
+import * as origins from "aws-cdk-lib/aws-cloudfront-origins";
 import * as events from "aws-cdk-lib/aws-events";
 import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as lambdaEventSources from "aws-cdk-lib/aws-lambda-event-sources";
@@ -520,12 +523,66 @@ export class MlcDataLakeStack extends cdk.Stack {
     const cacheResource = api.root.addResource("cache");
     cacheResource.addResource("invalidate").addMethod("POST", lambdaIntegration);
 
+    // ===== Frontend: S3 + CloudFront =====
+    const frontendBucket = new s3.Bucket(this, "FrontendBucket", {
+      bucketName: `${PROJECT}-frontend-${this.account}`,
+      removalPolicy: cdk.RemovalPolicy.DESTROY,
+      autoDeleteObjects: true,
+      blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
+      encryption: s3.BucketEncryption.S3_MANAGED,
+    });
+
+    const oac = new cloudfront.S3OriginAccessControl(this, "FrontendOAC", {
+      signing: cloudfront.Signing.SIGV4_NO_OVERRIDE,
+    });
+
+    const distribution = new cloudfront.Distribution(this, "FrontendCDN", {
+      comment: `${PROJECT} frontend`,
+      defaultRootObject: "index.html",
+      defaultBehavior: {
+        origin: origins.S3BucketOrigin.withOriginAccessControl(frontendBucket, {
+          originAccessControl: oac,
+        }),
+        viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+        cachePolicy: cloudfront.CachePolicy.CACHING_OPTIMIZED,
+      },
+      errorResponses: [
+        {
+          httpStatus: 403,
+          responseHttpStatus: 200,
+          responsePagePath: "/index.html",
+          ttl: cdk.Duration.seconds(0),
+        },
+        {
+          httpStatus: 404,
+          responseHttpStatus: 200,
+          responsePagePath: "/index.html",
+          ttl: cdk.Duration.seconds(0),
+        },
+      ],
+    });
+
+    // Deploy the Next.js static export to S3 + invalidate CloudFront cache
+    const frontendOutDir = path.join(__dirname, "../../frontend/out");
+    if (fs.existsSync(frontendOutDir)) {
+      new s3deploy.BucketDeployment(this, "FrontendDeploy", {
+        sources: [s3deploy.Source.asset(frontendOutDir)],
+        destinationBucket: frontendBucket,
+        distribution,
+        distributionPaths: ["/*"],
+      });
+    }
+
     // ===== Outputs =====
     new cdk.CfnOutput(this, "DataLakeBucketName", {
       value: dataLakeBucket.bucketName,
     });
     new cdk.CfnOutput(this, "ApiEndpoint", {
       value: api.url,
+    });
+    new cdk.CfnOutput(this, "FrontendUrl", {
+      value: `https://${distribution.distributionDomainName}`,
+      description: "Frontend URL (CloudFront)",
     });
     new cdk.CfnOutput(this, "UploadCsvCommand", {
       value: `aws s3 cp my-file.csv s3://${dataLakeBucket.bucketName}/raw/{table-name}/`,

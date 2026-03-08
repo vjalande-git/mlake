@@ -1,0 +1,133 @@
+@import "tailwindcss";
+
+@theme inline {
+  --font-sans: "Manrope Variable", "Inter", -apple-system, BlinkMacSystemFont,
+    arial, sans-serif;
+  --font-mono: "Menlo", "Monaco", "Lucida Console", "Liberation Mono",
+    "DejaVu Sans Mono", "Courier New", monospace;
+
+  /* fe project palette: blue */
+  --color-blue-0: #f0f8fa;
+  --color-blue-1: #e1ecf0;
+  --color-blue-2: #bed9e1;
+  --color-blue-3: #98c5d3;
+  --color-blue-4: #7ab4c7;
+  --color-blue-5: #66a9bf;
+  --color-blue-6: #5ba4bd;
+  --color-blue-7: #4b8fa6;
+  --color-blue-8: #3e7f95;
+  --color-blue-9: #2a6f84;
+
+  /* fe project palette: mint */
+  --color-mint-0: #e1fffa;
+  --color-mint-1: #cefdf4;
+  --color-mint-2: #a1f8e7;
+  --color-mint-3: #70f4da;
+  --color-mint-4: #49f0ce;
+  --color-mint-5: #30eec7;
+  --color-mint-6: #1bedc3;
+  --color-mint-7: #00d3ac;
+  --color-mint-8: #00bc98;
+  --color-mint-9: #00a382;
+
+  /* fe project palette: sea */
+  --color-sea-0: #ebfbff;
+  --color-sea-1: #d7f4fb;
+  --color-sea-2: #a9e8f9;
+  --color-sea-3: #7bdcf8;
+  --color-sea-4: #5dd2f7;
+  --color-sea-5: #50ccf6;
+  --color-sea-6: #47caf7;
+  --color-sea-7: #3bb2dc;
+  --color-sea-8: #2b9ec5;
+  --color-sea-9: #0089ad;
+
+  /* Semantic tokens mapped from fe palette */
+  --color-bg: #fafffe;
+  --color-card: #ffffff;
+  --color-card-hover: #f8fcfd;
+  --color-border: #e1ecf0;
+  --color-border-strong: #bed9e1;
+  --color-text: #333333;
+  --color-muted: #6b7280;
+  --color-dimmer: #9ca3af;
+  --color-accent: #2a6f84;
+  --color-accent-hover: #3e7f95;
+  --color-accent-light: #f0f8fa;
+  --color-success: #00a382;
+  --color-success-light: #e1fffa;
+  --color-error: #dc2626;
+  --color-error-light: #fef2f2;
+  --color-warning: #f0883e;
+  --color-warning-light: #fff7ed;
+  --color-code-bg: #f0f8fa;
+  --color-code-text: #2a6f84;
+  --color-json-text: #00a382;
+  --color-row-hover: #f0f8fa;
+  --color-row-border: #e1ecf0;
+  --color-heading: #1a1a1a;
+  --color-subtitle: #4b5563;
+  --color-error-bg: #fef2f2;
+  --color-error-border: #fecaca;
+
+  /* Shadows */
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --shadow-md: 0 4px 6px -1px rgba(0, 0, 0, 0.07),
+    0 2px 4px -2px rgba(0, 0, 0, 0.05);
+}
+
+@font-face {
+  font-family: "Manrope Variable";
+  src: url("https://fonts.googleapis.com/css2?family=Manrope:wght@200..800&display=swap");
+}
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+body {
+  background: var(--color-bg);
+  color: var(--color-text);
+  font-family: var(--font-sans);
+  min-height: 100vh;
+  font-feature-settings: "liga", "ss01", "ss02", "ss07", "zero", "tnum",
+    "cv11", "calt";
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+code,
+pre {
+  font-family: var(--font-mono);
+  background: var(--color-code-bg);
+  border-radius: 5px;
+  font-size: 0.8125rem;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes fadeIn {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeOut {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0;
+  }
+}

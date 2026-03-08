@@ -21,6 +21,7 @@ Add a new data source by adding one entry to `tables.json` and redeploying. The 
 - [Development](#development)
 - [Deployment](#deployment)
 - [Adding a New Data Source](#adding-a-new-data-source)
+- [Authentication](#authentication)
 - [Security](#security)
 - [DynamoDB Streams (CDC)](#dynamodb-streams-cdc)
 - [Compaction](#compaction)
@@ -193,8 +194,19 @@ graph TB
             CML["Compaction\nPython 3.12 | 2048MB | 10min\nTrigger: EventBridge (hourly)\nLayer: awswrangler"]
         end
 
+        subgraph AuthLayer["Authentication"]
+            POOL["Cognito User Pool\nmlc-data-lake-users\n- Email sign-in\n- No self-signup\n- Hosted UI"]
+            CLIENT["User Pool Client\nOAuth2 Authorization Code\nScopes: openid email profile"]
+            AUTHZ["Cognito Authorizer\nValidates JWT on\n/tables, /query,\n/history, /cache"]
+        end
+
         subgraph APILayer["API Gateway"]
-            APIGW["REST API: mlc-data-lake\nStage: v1\nRate limit: 50 req/s\nBurst: 100\nEndpoints:\n  GET / (GUI)\n  GET /health\n  GET /health/deep\n  GET /tables\n  POST /query\n  GET /history\n  POST /cache/invalidate"]
+            APIGW["REST API: mlc-data-lake\nStage: v1\nRate limit: 50 req/s\nBurst: 100\nEndpoints:\n  GET / (GUI)\n  GET /health\n  GET /health/deep\n  GET /tables 🔒\n  POST /query 🔒\n  GET /history 🔒\n  POST /cache/invalidate 🔒"]
+        end
+
+        subgraph Frontend["Frontend (S3 + CloudFront)"]
+            FE_S3["S3 Bucket\nmlc-data-lake-frontend-{account}\nStatic Next.js export"]
+            CF["CloudFront Distribution\nHTTPS, SPA routing\nOAC (no public bucket)"]
         end
 
         subgraph Monitoring["CloudWatch"]
@@ -208,6 +220,10 @@ graph TB
     GCR1 & GCR2 & GCR3 -->|discover schema| GDB
     GCLS -->|classify CSVs| GCR1 & GCR2 & GCR3
     GROLE -->|assumed by| GCR1 & GCR2 & GCR3
+    CF -->|serve| FE_S3
+    CF -->|"user login"| POOL
+    POOL -->|validate JWT| AUTHZ
+    AUTHZ -->|authorize| APIGW
     APIGW -->|proxy| QAL
     QAL -->|query| AWG
     AWG -->|catalog| GDB
@@ -220,7 +236,9 @@ graph TB
     style GlueLayer fill:#1a1d27,stroke:#f0883e,color:#e1e4e8
     style AthenaLayer fill:#1a1d27,stroke:#a371f7,color:#e1e4e8
     style Lambdas fill:#1a1d27,stroke:#2ea043,color:#e1e4e8
+    style AuthLayer fill:#1a1d27,stroke:#d29922,color:#e1e4e8
     style APILayer fill:#1a1d27,stroke:#da3633,color:#e1e4e8
+    style Frontend fill:#1a1d27,stroke:#3fb950,color:#e1e4e8
     style Monitoring fill:#1a1d27,stroke:#7a8190,color:#e1e4e8
 ```
 
@@ -287,7 +305,7 @@ mlc-data-lake/
 │   │   ├── app.py                           # FastAPI app: 7 endpoints, CORS, history
 │   │   ├── requirements.txt                 # boto3, fastapi, mangum, pydantic
 │   │   ├── static/
-│   │   │   └── index.html                   # Web GUI (dark theme, zero dependencies)
+│   │   │   └── index.html                   # Legacy GUI (replaced by Next.js frontend)
 │   │   └── services/
 │   │       ├── __init__.py
 │   │       ├── nlq_service.py               # Claude via Bedrock: English → SQL + validation
@@ -306,9 +324,31 @@ mlc-data-lake/
 │       ├── handler.py                       # Hourly JSONL → Parquet merge job
 │       └── requirements.txt
 │
+├── frontend/                                # Next.js frontend (static export)
+│   ├── app/
+│   │   ├── layout.tsx                       # Root layout (AuthProvider + ToastProvider)
+│   │   ├── page.tsx                         # Main page (query orchestration)
+│   │   └── globals.css                      # Tailwind + theme tokens (fe-style light theme)
+│   ├── components/
+│   │   ├── header.tsx                       # Title + user email + sign-out
+│   │   ├── table-chips.tsx                  # Registered tables bar
+│   │   ├── query-input.tsx                  # NLQ input + submit
+│   │   ├── query-steps.tsx                  # 3-step progress display
+│   │   ├── results-table.tsx                # Data table + JSON toggle
+│   │   ├── history-panel.tsx                # Query history
+│   │   └── toast.tsx                        # Toast notification system
+│   ├── providers/
+│   │   └── auth-provider.tsx                # Cognito auth gate (Amplify v6)
+│   ├── lib/
+│   │   ├── api.ts                           # API client (auto-injects Bearer token)
+│   │   ├── types.ts                         # TypeScript interfaces
+│   │   └── amplify-config.ts                # Amplify v6 Cognito configuration
+│   ├── next.config.ts                       # output: "export" (static)
+│   └── .env.local.example                   # Cognito + API env vars
+│
 └── infra/
-    ├── bin/app.ts                           # CDK app entrypoint
-    ├── lib/mlc-data-lake-stack.ts           # Full stack: S3, Glue, Athena, Lambda, API GW, Alarms
+    ├── bin/app.ts                           # CDK app entrypoint (account guard)
+    ├── lib/mlc-data-lake-stack.ts           # Full stack: S3, Glue, Athena, Lambda, API GW, Cognito, CloudFront
     ├── cdk.json                             # CDK configuration
     ├── package.json                         # CDK dependencies
     └── tsconfig.json                        # TypeScript configuration
@@ -329,7 +369,8 @@ mlc-data-lake/
 | **Initial Loader** | Python | Full DynamoDB table scan → S3 backfill before enabling streams |
 | **Compaction** | Python | Hourly merge of small JSONL files → Snappy Parquet for Athena |
 | **Shared Utils** | Python | DynamoDB deserialization, JSONL encoding, retry decorator |
-| **Web GUI** | HTML/CSS/JS | Single-file dark-theme interface with history and cache management |
+| **Frontend** | TypeScript (Next.js) | Cognito auth, NLQ interface, query history, results table |
+| **Auth Provider** | TypeScript (Amplify v6) | Cognito login gate, token management, session state |
 
 ---
 
@@ -462,19 +503,20 @@ Force-refresh the Glue schema cache. Useful after uploading new data.
 
 ## Web GUI
 
-The service includes a built-in dark-theme web interface at the API root.
+The frontend is a **Next.js** app deployed as a static export to S3 + CloudFront, styled to match the internal platform (ManropeVariable + Inter fonts, blue/mint/sea palette).
 
 **Features:**
+- Cognito authentication gate — login required for all data access
 - Type questions in plain English
 - 3-step progress visualization: SQL Generation → Athena Execution → Results
 - Toggle between table view and raw JSON
 - Timing displayed per step (includes Athena execution time)
-- Registered tables shown as chips with column counts
+- Registered tables shown as chips with column counts (blue for S3, orange for DynamoDB)
 - Query history panel — click to re-run previous queries
+- User email display + sign-out in header
 - Cache refresh button — force-refresh schema after new uploads
 - Toast notifications for actions
 - Input validation (max 2000 chars)
-- Zero external dependencies (single HTML file)
 
 ---
 
@@ -651,15 +693,41 @@ python3 -m pytest tests/test_sql_validation.py -v
 
 ## Deployment
 
-### Deploy
+### Deploy (First Time — Two-Pass)
+
+The frontend needs Cognito IDs from CDK outputs, but CDK also deploys the frontend. First deploy creates infra, second includes the built frontend.
 
 ```bash
-cd infra
-npm install
+cd infra && npm install
 
-# Deploy to a specific AWS profile
-AWS_PROFILE=my-profile npx cdk deploy
+# Pass 1: Deploy infra (Cognito, API Gateway, Lambdas)
+AWS_PROFILE=dev-varun npx cdk deploy
+
+# Extract Cognito outputs
+export NEXT_PUBLIC_API_URL=$(aws cloudformation describe-stacks \
+  --stack-name MlcDataLakeStack \
+  --query "Stacks[0].Outputs[?OutputKey=='ApiEndpoint'].OutputValue" --output text)
+export NEXT_PUBLIC_COGNITO_USER_POOL_ID=$(aws cloudformation describe-stacks \
+  --stack-name MlcDataLakeStack \
+  --query "Stacks[0].Outputs[?OutputKey=='UserPoolId'].OutputValue" --output text)
+export NEXT_PUBLIC_COGNITO_CLIENT_ID=$(aws cloudformation describe-stacks \
+  --stack-name MlcDataLakeStack \
+  --query "Stacks[0].Outputs[?OutputKey=='UserPoolClientId'].OutputValue" --output text)
+export NEXT_PUBLIC_COGNITO_DOMAIN=$(aws cloudformation describe-stacks \
+  --stack-name MlcDataLakeStack \
+  --query "Stacks[0].Outputs[?OutputKey=='CognitoDomain'].OutputValue" --output text)
+export NEXT_PUBLIC_APP_URL=$(aws cloudformation describe-stacks \
+  --stack-name MlcDataLakeStack \
+  --query "Stacks[0].Outputs[?OutputKey=='FrontendUrl'].OutputValue" --output text)
+
+# Build frontend with Cognito config baked in
+cd ../frontend && npm run build
+
+# Pass 2: Deploy frontend to S3 + invalidate CloudFront
+cd ../infra && AWS_PROFILE=dev-varun npx cdk deploy
 ```
+
+Subsequent deploys only need pass 2 (unless Cognito config changes).
 
 ### Outputs
 
@@ -669,6 +737,10 @@ After deployment, CDK outputs:
 |--------|---------|
 | `ApiEndpoint` | `https://abc123.execute-api.eu-west-1.amazonaws.com/v1/` |
 | `DataLakeBucketName` | `mlc-data-lake-911078380829` |
+| `FrontendUrl` | `https://d1234abcdef.cloudfront.net` |
+| `UserPoolId` | `eu-west-1_aBcDeFgH` |
+| `UserPoolClientId` | `1a2b3c4d5e6f7g8h9i` |
+| `CognitoDomain` | `mlc-data-lake-911078380829.auth.eu-west-1.amazoncognito.com` |
 | `UploadCsvCommand` | `aws s3 cp my-file.csv s3://mlc-data-lake-911078380829/raw/{table-name}/` |
 | `UploadParquetCommand` | `aws s3 cp my-file.parquet s3://mlc-data-lake-911078380829/tables/{table-name}/` |
 
@@ -739,6 +811,86 @@ raw/{name}/file.csv
 
 ---
 
+## Authentication
+
+All API endpoints (except health checks) are protected by **AWS Cognito**. Only internal employees with provisioned accounts can access the data lake.
+
+### Architecture
+
+```
+User opens CloudFront URL
+  → Next.js checks auth state (Amplify v6)
+    → Not authenticated? → Redirect to Cognito Hosted UI
+    → Authenticated? → Render app, attach JWT to all API calls
+      → API Gateway validates JWT via Cognito Authorizer
+        → Valid? → Forward to Lambda
+        → Invalid/expired? → 401 Unauthorized
+```
+
+### What's Protected
+
+| Endpoint | Auth Required |
+|----------|:------------:|
+| `GET /` | No |
+| `GET /health` | No |
+| `GET /health/deep` | No |
+| `GET /tables` | Yes |
+| `POST /query` | Yes |
+| `GET /history` | Yes |
+| `POST /cache/invalidate` | Yes |
+
+### Cognito User Pool
+
+- **Self-signup disabled** — users are admin-provisioned only
+- **Email sign-in** with strict password policy (12+ chars, uppercase, digits, symbols)
+- **Hosted UI** for login/password change flows
+- **OAuth2 Authorization Code** grant with PKCE
+- Tokens: 1h access/ID, 30d refresh
+
+### Creating Users
+
+Since self-signup is disabled, create users via AWS CLI:
+
+```bash
+aws cognito-idp admin-create-user \
+  --user-pool-id <UserPoolId> \
+  --username employee@company.com \
+  --user-attributes Name=email,Value=employee@company.com Name=email_verified,Value=true \
+  --temporary-password "TempP@ssw0rd123"
+```
+
+On first login, Cognito Hosted UI automatically prompts the user to set a new permanent password.
+
+### Frontend Auth Flow
+
+The Next.js frontend uses **AWS Amplify v6** for Cognito integration:
+
+1. `AuthProvider` wraps the app — checks auth state on mount
+2. Unauthenticated users see a login screen → click redirects to Cognito Hosted UI
+3. After login, Cognito redirects back with an authorization code
+4. Amplify exchanges the code for tokens (ID + access + refresh)
+5. `fetchAuthSession()` in the API client retrieves the current token (auto-refreshes if expired)
+6. Every API call includes `Authorization: Bearer <idToken>`
+
+### Environment Variables (Auth)
+
+| Variable | Description |
+|----------|-------------|
+| `NEXT_PUBLIC_COGNITO_USER_POOL_ID` | Cognito User Pool ID (e.g. `eu-west-1_aBcDeFgH`) |
+| `NEXT_PUBLIC_COGNITO_CLIENT_ID` | User Pool Client ID |
+| `NEXT_PUBLIC_COGNITO_DOMAIN` | Hosted UI domain (e.g. `mlc-data-lake-{account}.auth.eu-west-1.amazoncognito.com`) |
+| `NEXT_PUBLIC_APP_URL` | Frontend URL for OAuth callbacks |
+
+### Corporate SSO (Future)
+
+To integrate with corporate identity (Okta, Azure AD, Google Workspace):
+
+1. Add a SAML or OIDC Identity Provider to the Cognito User Pool
+2. Update the User Pool Client to include the new provider
+3. Users see a "Sign in with SSO" button on the Hosted UI — no frontend code changes needed
+
+---
+
 ## Security
 
 ### SQL Safety
@@ -753,12 +905,14 @@ Multi-layer validation prevents SQL injection and data modification:
 
 ### Infrastructure
 
+- **Cognito**: JWT-based authentication on all data endpoints, no self-signup, admin-provisioned users only
 - **S3**: Block all public access, enforce SSL, SSE-S3 encryption
+- **CloudFront**: OAC (Origin Access Control) — frontend bucket is never public
 - **IAM**: Least-privilege per Lambda (scoped to specific crawlers, workgroup, database)
-- **API Gateway**: Rate limiting (50 req/s, burst 100)
+- **API Gateway**: Cognito Authorizer on protected endpoints, rate limiting (50 req/s, burst 100)
 - **Lambda**: Scoped Bedrock access (Anthropic models only)
 - **Input validation**: Pydantic models with length constraints
-- **CORS**: Configurable via `CORS_ORIGINS` environment variable
+- **CORS**: Explicit `Authorization` header in allowed headers, configurable origins
 
 ---
 
@@ -888,6 +1042,31 @@ aws lambda invoke --function-name mlc-data-lake-compaction \
 ---
 
 ## Changelog
+
+### v2.3.0
+
+**Authentication**
+- Cognito User Pool with Hosted UI for internal employee login
+- API Gateway Cognito Authorizer on all data endpoints (`/tables`, `/query`, `/history`, `/cache/invalidate`)
+- Health endpoints remain unauthenticated for monitoring
+- Self-signup disabled — admin-provisioned users only
+- OAuth2 Authorization Code grant with PKCE
+- Token management: 1h access/ID tokens, 30d refresh tokens
+
+**Next.js Frontend**
+- Migrated from single-file HTML to Next.js 16 (TypeScript, Tailwind, App Router)
+- Static export to S3 + CloudFront with OAC (no public bucket)
+- Theme ported from internal platform: ManropeVariable + Inter fonts, blue/mint/sea color palette
+- AWS Amplify v6 for Cognito integration (login gate, token injection, session management)
+- Auth provider with login screen, loading state, automatic token refresh
+- User email display + sign-out button in header
+- All API calls automatically include Bearer token
+
+**Infrastructure**
+- S3 + CloudFront for frontend hosting (separate from data lake bucket)
+- CDK account guard — refuses to deploy to unauthorized accounts
+- CDK outputs: `FrontendUrl`, `UserPoolId`, `UserPoolClientId`, `CognitoDomain`
+- Two-pass deployment flow documented for Cognito + frontend bootstrapping
 
 ### v2.2.0
 
