@@ -15,7 +15,7 @@ logger = logging.getLogger(__name__)
 
 bedrock = boto3.client("bedrock-runtime", region_name=os.environ.get("AWS_REGION", "eu-west-1"))
 
-MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "anthropic.claude-3-haiku-20240307-v1:0")
+MODEL_ID = os.environ.get("BEDROCK_MODEL_ID", "eu.anthropic.claude-sonnet-4-20250514-v1:0")
 MAX_QUESTION_LENGTH = 2000
 
 SYSTEM_PROMPT = """You are a SQL query generator for AWS Athena (Presto/Trino SQL dialect).
