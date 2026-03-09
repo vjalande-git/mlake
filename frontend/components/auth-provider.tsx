@@ -8,7 +8,13 @@ import {
   useCallback,
   type ReactNode,
 } from "react";
-import { fetchAuthSession, signOut, getCurrentUser } from "aws-amplify/auth";
+import {
+  fetchAuthSession,
+  signOut,
+  signInWithRedirect,
+  getCurrentUser,
+} from "aws-amplify/auth";
+import { Hub } from "aws-amplify/utils";
 import { configureAmplify } from "@/lib/amplify-config";
 
 configureAmplify();
@@ -57,13 +63,21 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     checkUser();
+
+    const unsubscribe = Hub.listen("auth", ({ payload }) => {
+      if (payload.event === "signInWithRedirect") {
+        checkUser();
+      }
+      if (payload.event === "signInWithRedirect_failure") {
+        setLoading(false);
+      }
+    });
+
+    return unsubscribe;
   }, [checkUser]);
 
   const handleSignIn = useCallback(() => {
-    const domain = process.env.NEXT_PUBLIC_COGNITO_DOMAIN;
-    const clientId = process.env.NEXT_PUBLIC_USER_POOL_CLIENT_ID;
-    const redirect = encodeURIComponent(window.location.origin);
-    window.location.href = `https://${domain}/login?client_id=${clientId}&response_type=code&scope=openid+email+profile&redirect_uri=${redirect}`;
+    signInWithRedirect();
   }, []);
 
   const handleSignOut = useCallback(async () => {

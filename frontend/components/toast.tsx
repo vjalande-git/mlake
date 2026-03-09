@@ -29,7 +29,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
     setToasts((prev) => [...prev, { id, message }]);
     setTimeout(() => {
       setToasts((prev) => prev.filter((t) => t.id !== id));
-    }, 2000);
+    }, 2500);
   }, []);
 
   return (
@@ -39,9 +39,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((toast) => (
           <div
             key={toast.id}
-            className="rounded-lg bg-success px-[18px] py-[10px] text-[13px] font-medium text-white shadow-md"
+            className="flex items-center gap-2 rounded-xl bg-accent px-5 py-3 text-[13px] font-medium text-white shadow-lg"
             style={{ animation: "fadeIn 0.3s ease" }}
           >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
+              <polyline points="20 6 9 17 4 12" />
+            </svg>
             {toast.message}
           </div>
         ))}

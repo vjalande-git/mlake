@@ -40,7 +40,7 @@ export default function Home() {
   const [historyLoading, setHistoryLoading] = useState(false);
 
   const { showToast } = useToast();
-  const { user, loading: authLoading } = useAuth();
+  const { user, loading: authLoading, signIn } = useAuth();
 
   const updateStep = useCallback(
     (index: number, update: Partial<StepData>) => {
@@ -158,26 +158,43 @@ export default function Home() {
 
   if (authLoading) {
     return (
-      <div className="mx-auto max-w-[1100px] px-6 py-10">
+      <div className="mx-auto max-w-[960px] px-6 py-12">
         <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} />
-        <p className="mt-12 text-center text-sm text-muted">Loading...</p>
+        <div className="mt-24 flex flex-col items-center gap-3">
+          <span className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-blue-2 border-t-blue-7" />
+          <p className="text-[13px] text-dimmer">Loading...</p>
+        </div>
       </div>
     );
   }
 
   if (!user) {
     return (
-      <div className="mx-auto max-w-[1100px] px-6 py-10">
+      <div className="mx-auto max-w-[960px] px-6 py-12">
         <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} />
-        <div className="mt-20 text-center">
-          <p className="text-lg text-muted">Sign in to query your data lake.</p>
+        <div className="mt-24 flex flex-col items-center gap-4">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-7 to-sea-8 shadow-md">
+            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
+              <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
+              <line x1="12" y1="22.08" x2="12" y2="12" />
+            </svg>
+          </div>
+          <h2 className="text-lg font-bold text-heading">Welcome to Data Lake</h2>
+          <p className="text-[14px] text-muted">Sign in to query your data in plain English.</p>
+          <button
+            onClick={signIn}
+            className="mt-2 cursor-pointer rounded-xl bg-gradient-to-r from-blue-8 to-sea-8 px-6 py-3 text-[14px] font-semibold text-white shadow-md transition-all hover:from-blue-9 hover:to-accent hover:shadow-lg"
+          >
+            Sign In
+          </button>
         </div>
       </div>
     );
   }
 
   return (
-    <div className="mx-auto max-w-[1100px] px-6 py-10">
+    <div className="mx-auto max-w-[960px] px-6 py-12">
       <Header
         onToggleHistory={handleToggleHistory}
         onRefreshCache={handleRefreshCache}
