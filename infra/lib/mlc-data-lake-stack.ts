@@ -31,6 +31,7 @@ interface S3Source {
   name: string;
   format: "csv" | "json" | "parquet";
   columnDescriptions?: Record<string, string>;
+  exampleQueries?: string[];
 }
 
 interface DynamoDBSource {
@@ -43,6 +44,7 @@ interface DynamoDBSource {
   primaryKey: string;
   sortKey?: string;
   columnDescriptions?: Record<string, string>;
+  exampleQueries?: string[];
 }
 
 type DataSource = S3Source | DynamoDBSource;
@@ -254,11 +256,11 @@ export class MlcDataLakeStack extends cdk.Stack {
     );
 
     // ===== Build source metadata for NLQ prompt enrichment =====
+    // Column descriptions are read from bundled tables.json, not env vars (4KB limit).
     const sourceMetadata = allSources.map((s) => {
       const base: Record<string, any> = {
         name: s.name,
         type: s.type,
-        columnDescriptions: s.columnDescriptions || {},
       };
       if (s.type === "s3") base.format = s.format;
       if (s.type === "dynamodb") {
@@ -488,7 +490,7 @@ export class MlcDataLakeStack extends cdk.Stack {
             tryBundle(outputDir: string) {
               const { execSync } = require("child_process");
               execSync(
-                `pip3 install -r ${queryApiCodePath}/requirements.txt -t ${outputDir} --quiet --platform manylinux2014_x86_64 --only-binary=:all: --python-version 3.12 && cp -r ${queryApiCodePath}/. ${outputDir}/`
+                `pip3 install -r ${queryApiCodePath}/requirements.txt -t ${outputDir} --quiet --platform manylinux2014_x86_64 --only-binary=:all: --python-version 3.12 && cp -r ${queryApiCodePath}/. ${outputDir}/ && cp ${configPath} ${outputDir}/tables.json`
               );
               return true;
             },

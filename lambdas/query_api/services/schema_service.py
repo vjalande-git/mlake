@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 glue = boto3.client("glue")
 
 _source_metadata = None
+_tables_config = None
 
 # Schema cache: avoids re-fetching Glue catalog on every query
 _schema_cache = {"tables": None, "description": None, "expires_at": 0}
@@ -38,15 +39,46 @@ def _get_source_metadata() -> list[dict]:
     return _source_metadata
 
 
+def _get_tables_config() -> list[dict]:
+    """Load the full tables.json config (bundled with Lambda) for example queries."""
+    global _tables_config
+    if _tables_config is None:
+        config_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), "tables.json")
+        try:
+            with open(config_path) as f:
+                _tables_config = json.load(f)
+        except FileNotFoundError:
+            _tables_config = []
+    return _tables_config
+
+
+def _find_example_queries(table_name: str) -> list[str]:
+    """Find example queries for a table from the bundled tables.json."""
+    for cfg in _get_tables_config():
+        normalized = cfg["name"].replace("-", "_")
+        if normalized == table_name or table_name in normalized or normalized in table_name:
+            return cfg.get("exampleQueries", [])
+    return []
+
+
 def _find_metadata(table_name: str) -> Optional[dict]:
-    """Match a Glue table name to its source metadata by name."""
+    """Match a Glue table name to its source metadata by name.
+
+    Merges columnDescriptions from bundled tables.json (since env vars
+    have a 4KB limit and can't hold them).
+    """
     for meta in _get_source_metadata():
         # Glue crawler converts hyphens to underscores in table names
         normalized = meta["name"].replace("-", "_")
-        if normalized == table_name or table_name == normalized:
-            return meta
-        # Fallback: substring match for prefixed table names
-        if normalized in table_name or table_name in normalized:
+        if normalized == table_name or table_name == normalized or \
+           normalized in table_name or table_name in normalized:
+            # Merge columnDescriptions from tables.json if not in env var
+            if "columnDescriptions" not in meta:
+                for cfg in _get_tables_config():
+                    cfg_norm = cfg["name"].replace("-", "_")
+                    if cfg_norm == table_name or table_name in cfg_norm or cfg_norm in table_name:
+                        meta["columnDescriptions"] = cfg.get("columnDescriptions", {})
+                        break
             return meta
     return None
 
@@ -108,6 +140,10 @@ def get_database_tables(database: str, bypass_cache: bool = False) -> list[dict]
                     table_info["sort_key"] = meta["sortKey"]
                 if meta.get("format"):
                     table_info["format"] = meta["format"]
+
+            examples = _find_example_queries(table["Name"])
+            if examples:
+                table_info["example_queries"] = examples
 
             tables.append(table_info)
 

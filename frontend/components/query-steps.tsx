@@ -1,7 +1,10 @@
 "use client";
 
-import type { StepStatus } from "@/lib/types";
+import { useState } from "react";
+import type { StepStatus, TableInfo } from "@/lib/types";
+import { parseSqlExplanation } from "@/lib/sql-explain";
 import { ResultsTable } from "./results-table";
+import { QueryHelp } from "./query-help";
 
 interface StepData {
   status: StepStatus;
@@ -19,19 +22,18 @@ interface QueryStepsProps {
   resultColumns?: string[];
   resultRows?: Record<string, unknown>[];
   resultRowCount?: number;
+  tables?: TableInfo[];
+  onSelectQuery?: (query: string) => void;
 }
 
 const stepIcons = [
-  // SQL generation
   <svg key="sql" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <polyline points="16 18 22 12 16 6" />
     <polyline points="8 6 2 12 8 18" />
   </svg>,
-  // Execution
   <svg key="exec" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <polygon points="5 3 19 12 5 21 5 3" />
   </svg>,
-  // Results
   <svg key="results" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
     <line x1="3" y1="9" x2="21" y2="9" />
@@ -76,6 +78,94 @@ function StepIndicator({ status, index }: { status: StepStatus; index: number })
   );
 }
 
+function SqlExplainer({ sql }: { sql: string }) {
+  const [expanded, setExpanded] = useState(false);
+  const explanation = parseSqlExplanation(sql);
+
+  return (
+    <div className="mt-2">
+      <button
+        onClick={() => setExpanded(!expanded)}
+        className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-blue-8 transition-colors hover:bg-blue-0 hover:text-accent"
+      >
+        <svg
+          width="12"
+          height="12"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          className={`transition-transform ${expanded ? "rotate-90" : ""}`}
+        >
+          <polyline points="9 18 15 12 9 6" />
+        </svg>
+        {expanded ? "Hide explanation" : "Why this SQL?"}
+      </button>
+      {expanded && (
+        <div
+          className="mt-2 space-y-2 rounded-lg border border-blue-1 bg-blue-0 px-4 py-3 text-[12px]"
+          style={{ animation: "fadeIn 0.2s ease" }}
+        >
+          {explanation.tables.length > 0 && (
+            <div>
+              <span className="font-semibold text-subtitle">Tables: </span>
+              <span className="text-muted">
+                {explanation.tables.map((t) => t.split(".").pop()).join(", ")}
+              </span>
+            </div>
+          )}
+          {explanation.hasCTE && (
+            <div>
+              <span className="font-semibold text-subtitle">Uses CTE: </span>
+              <span className="text-muted">
+                Common Table Expression (WITH clause) for intermediate processing
+              </span>
+            </div>
+          )}
+          {explanation.columns.length > 0 && (
+            <div>
+              <span className="font-semibold text-subtitle">Selects: </span>
+              <span className="text-muted">{explanation.columns.join(", ")}</span>
+            </div>
+          )}
+          {explanation.hasAggregation && (
+            <div>
+              <span className="font-semibold text-subtitle">Aggregation: </span>
+              <span className="text-muted">Uses aggregate functions (COUNT, SUM, AVG, etc.)</span>
+            </div>
+          )}
+          {explanation.filters.length > 0 && (
+            <div>
+              <span className="font-semibold text-subtitle">Filters: </span>
+              <span className="text-muted">{explanation.filters.join(" AND ")}</span>
+            </div>
+          )}
+          {explanation.groupBy.length > 0 && (
+            <div>
+              <span className="font-semibold text-subtitle">Groups by: </span>
+              <span className="text-muted">{explanation.groupBy.join(", ")}</span>
+            </div>
+          )}
+          {explanation.orderBy.length > 0 && (
+            <div>
+              <span className="font-semibold text-subtitle">Orders by: </span>
+              <span className="text-muted">{explanation.orderBy.join(", ")}</span>
+            </div>
+          )}
+          {explanation.limit && (
+            <div>
+              <span className="font-semibold text-subtitle">Limit: </span>
+              <span className="text-muted">{explanation.limit} rows</span>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function QuerySteps({
   steps,
   sqlText,
@@ -85,9 +175,18 @@ export function QuerySteps({
   resultColumns,
   resultRows,
   resultRowCount,
+  tables = [],
+  onSelectQuery,
 }: QueryStepsProps) {
   const visibleSteps = steps.filter((s) => s.status !== "pending");
   if (visibleSteps.length === 0) return null;
+
+  const hasError = !!errorMessage;
+  const hasEmptyResult =
+    !hasError &&
+    steps[2].status === "done" &&
+    resultRows !== undefined &&
+    resultRows.length === 0;
 
   return (
     <div className="flex flex-col gap-4">
@@ -120,9 +219,12 @@ export function QuerySteps({
               )}
 
               {i === 0 && step.status === "done" && sqlText && (
-                <div className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-blue-1 bg-code-bg px-4 py-3.5 font-mono text-[13px] leading-relaxed text-code-text">
-                  {sqlText}
-                </div>
+                <>
+                  <div className="overflow-x-auto whitespace-pre-wrap break-words rounded-lg border border-blue-1 bg-code-bg px-4 py-3.5 font-mono text-[13px] leading-relaxed text-code-text">
+                    {sqlText}
+                  </div>
+                  <SqlExplainer sql={sqlText} />
+                </>
               )}
 
               {i === 0 && step.status === "error" && errorStep === 1 && errorMessage && (
@@ -146,25 +248,43 @@ export function QuerySteps({
               )}
 
               {i === 1 && step.status === "error" && errorStep === 2 && errorMessage && (
-                <div className="flex items-start gap-2 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-[13px] text-error">
-                  <svg className="mt-0.5 shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  {errorMessage}
-                </div>
+                <>
+                  <div className="flex items-start gap-2 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-[13px] text-error">
+                    <svg className="mt-0.5 shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="12" y1="8" x2="12" y2="12" />
+                      <line x1="12" y1="16" x2="12.01" y2="16" />
+                    </svg>
+                    {errorMessage}
+                  </div>
+                  {onSelectQuery && (
+                    <QueryHelp
+                      errorMessage={errorMessage}
+                      tables={tables}
+                      onSelectQuery={onSelectQuery}
+                    />
+                  )}
+                </>
               )}
 
               {i === 2 &&
                 step.status === "done" &&
                 resultColumns &&
                 resultRows && (
-                  <ResultsTable
-                    columns={resultColumns}
-                    rows={resultRows}
-                    rowCount={resultRowCount ?? 0}
-                  />
+                  <>
+                    <ResultsTable
+                      columns={resultColumns}
+                      rows={resultRows}
+                      rowCount={resultRowCount ?? 0}
+                    />
+                    {hasEmptyResult && onSelectQuery && (
+                      <QueryHelp
+                        rowCount={0}
+                        tables={tables}
+                        onSelectQuery={onSelectQuery}
+                      />
+                    )}
+                  </>
                 )}
             </div>
           </div>

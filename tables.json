@@ -3,13 +3,21 @@
     "type": "s3",
     "name": "order-reports",
     "format": "csv",
-    "columnDescriptions": {}
+    "columnDescriptions": {},
+    "exampleQueries": [
+      "show all order reports",
+      "how many order reports do we have"
+    ]
   },
   {
     "type": "s3",
     "name": "brand-sales",
     "format": "csv",
-    "columnDescriptions": {}
+    "columnDescriptions": {},
+    "exampleQueries": [
+      "show all brand sales data",
+      "which brands have the most sales"
+    ]
   },
   {
     "type": "s3",
@@ -34,7 +42,12 @@
       "fulfillment___delivery": "Fulfillment and delivery cost",
       "marketing": "Marketing spend",
       "tax_rate____": "Tax rate percentage"
-    }
+    },
+    "exampleQueries": [
+      "top 10 products by current price",
+      "average margin by marketplace",
+      "which products have the highest fulfillment costs"
+    ]
   },
   {
     "type": "s3",
@@ -46,7 +59,7 @@
       "product_id": "Internal product identifier",
       "marketplace_product_id": "Marketplace product ID (e.g. ASIN)",
       "platform": "Sales platform (e.g. AMAZON)",
-      "marketplace": "Marketplace (e.g. AMAZON_SPAIN, AMAZON_BELGIUM)",
+      "marketplace": "Marketplace (values: AMAZON_GERMANY, AMAZON_USA, AMAZON_UNITED_KINGDOM, AMAZON_ITALY, AMAZON_FRANCE, AMAZON_SPAIN, AMAZON_BELGIUM, AMAZON_SWEDEN, AMAZON_NETHERLANDS, AMAZON_POLAND)",
       "output_currency": "Currency for output prices",
       "business_country": "Business country code",
       "fee_category": "Fee category for marketplace fees",
@@ -72,7 +85,14 @@
       "version": "Data version number",
       "created_at": "Record creation timestamp",
       "updated_at": "Record last update timestamp"
-    }
+    },
+    "exampleQueries": [
+      "top 10 brands by average margin percentage",
+      "total ASP by marketplace",
+      "which products have negative margins",
+      "average referral cost by marketplace",
+      "compare EU vs UK COGS across brands"
+    ]
   },
   {
     "type": "dynamodb",
@@ -90,7 +110,7 @@
       "brandName": "Brand name",
       "goNuggetsSku": "Internal SKU identifier",
       "vendorSKU": "Vendor SKU",
-      "sourceMarketplace": "Source marketplace for the item",
+      "sourceMarketplace": "Source marketplace (values: AMAZON_GERMANY, AMAZON_USA, AMAZON_UNITED_KINGDOM, AMAZON_ITALY, AMAZON_FRANCE, AMAZON_SPAIN, AMAZON_BELGIUM, AMAZON_SWEDEN)",
       "sourceMarketplaceProductId": "Product ID on the source marketplace (e.g. ASIN)",
       "sourceProductName": "Product name from source",
       "sourceProductType": "Product type from source",
@@ -109,6 +129,12 @@
       "massUnit": "Unit for weight",
       "_event_type": "CDC event type: INSERT, MODIFY, REMOVE, or INITIAL_LOAD",
       "_event_timestamp": "When the change occurred"
-    }
+    },
+    "exampleQueries": [
+      "how many items per brand",
+      "list all brands and their item count",
+      "show items from AMAZON_UNITED_KINGDOM",
+      "which brands have the most products"
+    ]
   }
 ]

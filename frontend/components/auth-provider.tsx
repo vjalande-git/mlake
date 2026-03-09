@@ -19,6 +19,13 @@ import { configureAmplify } from "@/lib/amplify-config";
 
 configureAmplify();
 
+/** Check if current URL has an OAuth callback code from Cognito. */
+function hasOAuthCode(): boolean {
+  if (typeof window === "undefined") return false;
+  const params = new URLSearchParams(window.location.search);
+  return params.has("code");
+}
+
 interface AuthUser {
   username: string;
   email?: string;
@@ -50,6 +57,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const checkUser = useCallback(async () => {
     try {
+      // If there's an OAuth code in the URL, give Amplify time to exchange it
+      if (hasOAuthCode()) {
+        // Amplify auto-handles the code exchange on page load.
+        // fetchAuthSession triggers the exchange if tokens aren't cached yet.
+        await fetchAuthSession();
+        // Clean the URL after code exchange
+        window.history.replaceState({}, "", window.location.pathname);
+      }
       const currentUser = await getCurrentUser();
       const session = await fetchAuthSession();
       const email = session.tokens?.idToken?.payload?.email as string | undefined;

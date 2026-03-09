@@ -1,15 +1,16 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect } from "react";
 import { Header } from "@/components/header";
 import { TableChips } from "@/components/table-chips";
 import { QueryInput } from "@/components/query-input";
 import { QuerySteps } from "@/components/query-steps";
+import { SuggestedQueries } from "@/components/suggested-queries";
 import { HistoryPanel } from "@/components/history-panel";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth-provider";
-import { runQuery as apiRunQuery, fetchHistory, invalidateCache } from "@/lib/api";
-import type { StepStatus, HistoryQuery } from "@/lib/types";
+import { runQuery as apiRunQuery, fetchHistory, invalidateCache, fetchTables } from "@/lib/api";
+import type { StepStatus, HistoryQuery, TableInfo } from "@/lib/types";
 
 interface StepData {
   status: StepStatus;
@@ -35,12 +36,20 @@ export default function Home() {
   const [resultRows, setResultRows] = useState<Record<string, unknown>[] | undefined>();
   const [resultRowCount, setResultRowCount] = useState<number | undefined>();
 
+  const [hasQueried, setHasQueried] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyQueries, setHistoryQueries] = useState<HistoryQuery[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [tables, setTables] = useState<TableInfo[]>([]);
 
   const { showToast } = useToast();
   const { user, loading: authLoading, signIn } = useAuth();
+
+  useEffect(() => {
+    fetchTables()
+      .then((data) => setTables(data.tables || []))
+      .catch(() => {});
+  }, []);
 
   const updateStep = useCallback(
     (index: number, update: Partial<StepData>) => {
@@ -69,6 +78,7 @@ export default function Home() {
     if (!trimmed) return;
 
     setIsRunning(true);
+    setHasQueried(true);
     resetState();
 
     updateStep(0, { status: "active" });
@@ -113,11 +123,26 @@ export default function Home() {
     }
   }, [resetState, updateStep]);
 
+  const handleGoHome = useCallback(() => {
+    setQuestion("");
+    setHasQueried(false);
+    setHistoryVisible(false);
+    resetState();
+  }, [resetState]);
+
   const handleRunQuery = useCallback(() => {
     if (!isRunning) {
       executeQuery(question);
     }
   }, [question, isRunning, executeQuery]);
+
+  const handleSelectSuggestion = useCallback(
+    (q: string) => {
+      setQuestion(q);
+      executeQuery(q);
+    },
+    [executeQuery]
+  );
 
   const handleToggleHistory = useCallback(async () => {
     if (historyVisible) {
@@ -159,7 +184,7 @@ export default function Home() {
   if (authLoading) {
     return (
       <div className="mx-auto max-w-[960px] px-6 py-12">
-        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} />
+        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} onGoHome={handleGoHome} />
         <div className="mt-24 flex flex-col items-center gap-3">
           <span className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-blue-2 border-t-blue-7" />
           <p className="text-[13px] text-dimmer">Loading...</p>
@@ -171,7 +196,7 @@ export default function Home() {
   if (!user) {
     return (
       <div className="mx-auto max-w-[960px] px-6 py-12">
-        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} />
+        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} onGoHome={handleGoHome} />
         <div className="mt-24 flex flex-col items-center gap-4">
           <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-7 to-sea-8 shadow-md">
             <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -198,8 +223,9 @@ export default function Home() {
       <Header
         onToggleHistory={handleToggleHistory}
         onRefreshCache={handleRefreshCache}
+        onGoHome={handleGoHome}
       />
-      <TableChips />
+      <TableChips onSelectQuery={handleSelectSuggestion} />
       <HistoryPanel
         visible={historyVisible}
         queries={historyQueries}
@@ -210,8 +236,12 @@ export default function Home() {
         value={question}
         onChange={setQuestion}
         onSubmit={handleRunQuery}
+        onSelectSuggestion={handleSelectSuggestion}
         isRunning={isRunning}
       />
+      {!hasQueried && (
+        <SuggestedQueries onSelect={handleSelectSuggestion} />
+      )}
       <QuerySteps
         steps={steps}
         sqlText={sqlText}
@@ -221,6 +251,8 @@ export default function Home() {
         resultColumns={resultColumns}
         resultRows={resultRows}
         resultRowCount={resultRowCount}
+        tables={tables}
+        onSelectQuery={handleSelectSuggestion}
       />
     </div>
   );

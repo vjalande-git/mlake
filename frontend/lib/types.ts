@@ -9,6 +9,7 @@ export interface TableInfo {
   columns: TableColumn[];
   source_type: string;
   format: string;
+  example_queries?: string[];
 }
 
 export interface TablesResponse {
