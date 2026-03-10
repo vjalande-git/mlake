@@ -50,6 +50,11 @@ def execute_query(sql: str, database: str, workgroup: str, output_location: str)
         state, execution_time_ms, output_uri = _wait_for_completion(query_id)
     except TimeoutError as e:
         logger.error(str(e))
+        try:
+            athena.stop_query_execution(QueryExecutionId=query_id)
+            logger.info(f"Cancelled timed-out Athena query {query_id}")
+        except Exception as stop_err:
+            logger.warning(f"Failed to cancel Athena query {query_id}: {stop_err}")
         return {"error": str(e), "state": "TIMEOUT", "query_id": query_id, "sql": sql}
 
     if state != "SUCCEEDED":

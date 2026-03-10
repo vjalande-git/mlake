@@ -200,7 +200,7 @@ def _validate_sql(sql: str):
     # Check for forbidden DDL/DML keywords as whole words (not substrings)
     forbidden_patterns = [
         r'\bINSERT\b',
-        r'\bUPDATE\b\s',  # UPDATE followed by whitespace (not part of UPDATE_IN)
+        r'\bUPDATE\b',
         r'\bDELETE\b',
         r'\bDROP\b',
         r'\bCREATE\b',

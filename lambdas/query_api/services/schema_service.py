@@ -81,18 +81,20 @@ def _find_metadata(table_name: str) -> Optional[dict]:
         normalized = meta["name"].replace("-", "_")
         if normalized == table_name or table_name == normalized or \
            normalized in table_name or table_name in normalized:
+            # Return a copy to avoid mutating the cached _source_metadata
+            result = dict(meta)
             # Merge columnDescriptions and key info from tables.json if not in env var
             for cfg in _get_tables_config():
                 cfg_norm = cfg["name"].replace("-", "_")
                 if cfg_norm == table_name or table_name in cfg_norm or cfg_norm in table_name:
-                    if "columnDescriptions" not in meta:
-                        meta["columnDescriptions"] = cfg.get("columnDescriptions", {})
-                    if "primaryKey" not in meta and cfg.get("primaryKey"):
-                        meta["primaryKey"] = cfg["primaryKey"]
-                    if "sortKey" not in meta and cfg.get("sortKey"):
-                        meta["sortKey"] = cfg["sortKey"]
+                    if "columnDescriptions" not in result:
+                        result["columnDescriptions"] = cfg.get("columnDescriptions", {})
+                    if "primaryKey" not in result and cfg.get("primaryKey"):
+                        result["primaryKey"] = cfg["primaryKey"]
+                    if "sortKey" not in result and cfg.get("sortKey"):
+                        result["sortKey"] = cfg["sortKey"]
                     break
-            return meta
+            return result
 
     # Fallback: check tables.json directly for tables not in SOURCE_METADATA env var
     for cfg in _get_tables_config():
@@ -227,4 +229,5 @@ def get_schema_description(database: str) -> str:
 
     description = "\n".join(lines)
     _schema_cache["description"] = description
+    _schema_cache["expires_at"] = time.time() + SCHEMA_CACHE_TTL
     return description

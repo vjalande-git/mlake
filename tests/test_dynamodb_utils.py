@@ -3,20 +3,20 @@
 import json
 from decimal import Decimal
 
-from dynamodb_utils import DecimalEncoder, serialize_to_jsonl
+from dynamodb_utils import DynamoDBEncoder, serialize_to_jsonl
 
 
-class TestDecimalEncoder:
+class TestDynamoDBEncoder:
     def test_integer_decimal(self):
-        result = json.dumps({"val": Decimal("42")}, cls=DecimalEncoder)
+        result = json.dumps({"val": Decimal("42")}, cls=DynamoDBEncoder)
         assert result == '{"val": 42}'
 
     def test_float_decimal(self):
-        result = json.dumps({"val": Decimal("3.14")}, cls=DecimalEncoder)
+        result = json.dumps({"val": Decimal("3.14")}, cls=DynamoDBEncoder)
         assert result == '{"val": 3.14}'
 
     def test_regular_types_pass_through(self):
-        result = json.dumps({"str": "hello", "int": 5, "bool": True}, cls=DecimalEncoder)
+        result = json.dumps({"str": "hello", "int": 5, "bool": True}, cls=DynamoDBEncoder)
         data = json.loads(result)
         assert data == {"str": "hello", "int": 5, "bool": True}
 

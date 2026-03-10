@@ -119,9 +119,19 @@ def handler(event, context):
             results.append({"prefix": prefix, "status": "error", "error": str(e)})
             continue
 
+        # Verify Parquet was written before deleting JSONL
+        try:
+            s3.head_object(Bucket=BUCKET, Key=parquet_key)
+        except Exception as e:
+            logger.error(f"Parquet verification failed for {parquet_key}, skipping JSONL deletion: {e}")
+            results.append({"prefix": prefix, "status": "error", "error": f"Parquet verify failed: {e}"})
+            continue
+
         # Delete original JSONL files
-        deleted = _delete_keys(BUCKET, jsonl_keys)
-        logger.info(f"Deleted {deleted} JSONL files for {prefix}")
+        deleted, delete_errors = _delete_keys(BUCKET, jsonl_keys)
+        if delete_errors:
+            logger.warning(f"{len(delete_errors)} JSONL files failed to delete for {prefix}: {delete_errors[:5]}")
+        logger.info(f"Deleted {deleted}/{len(jsonl_keys)} JSONL files for {prefix}")
 
         results.append({
             "prefix": prefix,
@@ -145,14 +155,20 @@ def _list_jsonl_files(bucket: str, prefix: str) -> list:
     return keys
 
 
-def _delete_keys(bucket: str, keys: list) -> int:
-    """Delete S3 objects in batches of 1000 (S3 limit)."""
+def _delete_keys(bucket: str, keys: list) -> tuple[int, list[str]]:
+    """Delete S3 objects in batches of 1000 (S3 limit).
+
+    Returns (deleted_count, list_of_failed_keys).
+    """
     deleted = 0
+    errors = []
     for i in range(0, len(keys), 1000):
         batch = keys[i:i + 1000]
-        s3.delete_objects(
+        response = s3.delete_objects(
             Bucket=bucket,
             Delete={"Objects": [{"Key": k} for k in batch]},
         )
-        deleted += len(batch)
-    return deleted
+        deleted += len(response.get("Deleted", []))
+        for err in response.get("Errors", []):
+            errors.append(err.get("Key", "unknown"))
+    return deleted, errors

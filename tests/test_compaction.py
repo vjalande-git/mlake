@@ -66,19 +66,31 @@ class TestDeleteKeys:
     def test_deletes_in_batches(self, mock_s3):
         # 2500 keys → 3 batches (1000 + 1000 + 500)
         keys = [f"key-{i}.jsonl" for i in range(2500)]
-        deleted = _delete_keys("test-bucket", keys)
+        mock_s3.delete_objects.side_effect = [
+            {"Deleted": [{"Key": k} for k in keys[:1000]], "Errors": []},
+            {"Deleted": [{"Key": k} for k in keys[1000:2000]], "Errors": []},
+            {"Deleted": [{"Key": k} for k in keys[2000:]], "Errors": []},
+        ]
+        deleted, errors = _delete_keys("test-bucket", keys)
         assert deleted == 2500
+        assert errors == []
         assert mock_s3.delete_objects.call_count == 3
 
     @patch("compaction_handler.s3")
     def test_single_batch(self, mock_s3):
         keys = ["a.jsonl", "b.jsonl"]
-        deleted = _delete_keys("test-bucket", keys)
+        mock_s3.delete_objects.return_value = {
+            "Deleted": [{"Key": "a.jsonl"}, {"Key": "b.jsonl"}],
+            "Errors": [],
+        }
+        deleted, errors = _delete_keys("test-bucket", keys)
         assert deleted == 2
+        assert errors == []
         mock_s3.delete_objects.assert_called_once()
 
     @patch("compaction_handler.s3")
     def test_empty_list(self, mock_s3):
-        deleted = _delete_keys("test-bucket", [])
+        deleted, errors = _delete_keys("test-bucket", [])
         assert deleted == 0
+        assert errors == []
         mock_s3.delete_objects.assert_not_called()

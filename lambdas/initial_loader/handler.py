@@ -29,10 +29,19 @@ s3 = boto3.client("s3")
 
 BUCKET = os.environ["DATA_LAKE_BUCKET"]
 
+# Allowlist of cross-account role ARNs (set by CDK via env var)
+ALLOWED_ROLE_ARNS = set(
+    arn.strip()
+    for arn in os.environ.get("ALLOWED_ROLE_ARNS", "").split(",")
+    if arn.strip()
+)
+
 
 def _get_dynamodb_client(role_arn: str | None = None):
     """Get a DynamoDB client, optionally assuming a cross-account role."""
     if role_arn:
+        if ALLOWED_ROLE_ARNS and role_arn not in ALLOWED_ROLE_ARNS:
+            raise ValueError(f"role_arn not in allowlist: {role_arn}")
         sts = boto3.client("sts")
         creds = sts.assume_role(
             RoleArn=role_arn,

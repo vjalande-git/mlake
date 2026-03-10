@@ -83,16 +83,25 @@ def handler(event, context):
 
         records_by_table.setdefault(table_name, []).append(enriched)
 
-    now = datetime.now(timezone.utc)
+    fallback_now = datetime.now(timezone.utc)
     written = 0
 
     for table_name, items in records_by_table.items():
         prefix = prefix_map.get(table_name, table_name)
+
+        # Use the event timestamp from the first record for partitioning,
+        # so replayed/delayed events land in the correct time partition
+        first_ts = items[0].get("_event_timestamp") if items else None
+        if isinstance(first_ts, (int, float)) and first_ts > 0:
+            partition_dt = datetime.fromtimestamp(first_ts, tz=timezone.utc)
+        else:
+            partition_dt = fallback_now
+
         key = (
             f"tables/{prefix}/"
-            f"year={now.year}/month={now.month:02d}/day={now.day:02d}/"
-            f"hour={now.hour:02d}/"
-            f"{now.strftime('%Y%m%dT%H%M%S')}-{int(time.time() * 1000)}.jsonl"
+            f"year={partition_dt.year}/month={partition_dt.month:02d}/day={partition_dt.day:02d}/"
+            f"hour={partition_dt.hour:02d}/"
+            f"{partition_dt.strftime('%Y%m%dT%H%M%S')}-{int(time.time() * 1000)}.jsonl"
         )
 
         body = serialize_to_jsonl(items)

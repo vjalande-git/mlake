@@ -22,7 +22,7 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
     const session = await fetchAuthSession();
     const token = session.tokens?.idToken?.toString();
     if (token) {
-      return { Authorization: token };
+      return { Authorization: `Bearer ${token}` };
     }
   } catch {
     // Not authenticated

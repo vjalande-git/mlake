@@ -17,7 +17,9 @@ import {
 } from "aws-amplify/auth";
 import { configureAmplify } from "@/lib/amplify-config";
 
-configureAmplify();
+if (typeof window !== "undefined") {
+  configureAmplify();
+}
 
 interface AuthUser {
   username: string;

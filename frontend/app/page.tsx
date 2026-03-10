@@ -39,10 +39,11 @@ export default function Home() {
   const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
+    if (!user) return;
     fetchTables()
       .then((data) => setTables(data.tables || []))
       .catch(() => {});
-  }, []);
+  }, [user]);
 
   // Scroll to bottom when timeline grows
   useEffect(() => {

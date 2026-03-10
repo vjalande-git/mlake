@@ -184,7 +184,7 @@ export class MlcDataLakeStack extends cdk.Stack {
             // Partition projection: auto-discover year/month/day/hour partitions
             "projection.enabled": "true",
             "projection.year.type": "integer",
-            "projection.year.range": "2024,2030",
+            "projection.year.range": "2024,2099",
             "projection.month.type": "integer",
             "projection.month.range": "1,12",
             "projection.month.digits": "2",
@@ -434,6 +434,11 @@ export class MlcDataLakeStack extends cdk.Stack {
         memorySize: 512,
         environment: {
           DATA_LAKE_BUCKET: dataLakeBucket.bucketName,
+          ALLOWED_ROLE_ARNS: crossAccountDynamo.length > 0
+            ? [...new Set(crossAccountDynamo.map((s) => s.sourceAccountId!))].map(
+                (acct) => `arn:aws:iam::${acct}:role/${PROJECT}-cross-account-scan`
+              ).join(",")
+            : "",
         },
         logRetention: logs.RetentionDays.TWO_WEEKS,
       });
@@ -562,7 +567,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       new iam.PolicyStatement({
         actions: [
           "aws-marketplace:ViewSubscriptions",
-          "aws-marketplace:Subscribe",
         ],
         resources: ["*"],
       })
@@ -676,7 +680,7 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     // CORS preflight config for authenticated endpoints
     const corsOptions: apigateway.CorsOptions = {
-      allowOrigins: apigateway.Cors.ALL_ORIGINS,
+      allowOrigins: apigateway.Cors.ALL_ORIGINS, // API Gateway preflight must be permissive; Lambda CORS middleware enforces origin
       allowMethods: apigateway.Cors.ALL_METHODS,
       allowHeaders: ["Content-Type", "Authorization", "X-Amz-Date", "X-Amz-Security-Token"],
     };
@@ -759,6 +763,12 @@ export class MlcDataLakeStack extends cdk.Stack {
         },
       ],
     });
+
+    // Set CORS_ORIGINS on Query API Lambda now that CloudFront distribution is defined
+    queryApiFn.addEnvironment(
+      "CORS_ORIGINS",
+      `https://${distribution.distributionDomainName},http://localhost:3000`
+    );
 
     // Deploy the Next.js static export to S3 + invalidate CloudFront cache
     const frontendOutDir = path.join(__dirname, "../../frontend/out");
