@@ -159,35 +159,58 @@ export class MlcDataLakeStack extends cdk.Stack {
       crawler.addDependency(csvClassifier);
     }
 
-    // Crawlers for DynamoDB sources (crawl JSONL + Parquet under tables/{name}/)
+    // Glue tables for DynamoDB sources (explicit schema + partition projection)
+    // Crawlers fail on deeply nested DynamoDB JSON (column types exceed 131KB limit),
+    // so we define tables explicitly and let Athena discover partitions automatically.
     for (const source of dynamoSources) {
-      const crawlerName = `${PROJECT}-${source.name}`;
-      crawlerMap[source.name] = crawlerName;
+      const columns = Object.entries(source.columnDescriptions || {}).map(
+        ([name, _desc]) => ({
+          name: name.toLowerCase(),
+          type: "string",
+        })
+      );
 
-      new glue.CfnCrawler(this, `Crawler-${source.name}`, {
-        name: crawlerName,
-        role: crawlerRole.roleArn,
+      new glue.CfnTable(this, `Table-${source.name}`, {
+        catalogId: this.account,
         databaseName: GLUE_DATABASE,
-        targets: {
-          s3Targets: [
-            { path: `s3://${dataLakeBucket.bucketName}/tables/${source.name}/` },
-          ],
-        },
-        schemaChangePolicy: {
-          updateBehavior: "UPDATE_IN_DATABASE",
-          deleteBehavior: "DELETE_FROM_DATABASE",
-        },
-        recrawlPolicy: {
-          recrawlBehavior: "CRAWL_EVERYTHING",
-        },
-        configuration: JSON.stringify({
-          Version: 1.0,
-          Grouping: { TableGroupingPolicy: "CombineCompatibleSchemas" },
-          CrawlerOutput: {
-            Tables: { AddOrUpdateBehavior: "MergeNewColumns" },
+        tableInput: {
+          name: source.name,
+          tableType: "EXTERNAL_TABLE",
+          parameters: {
+            classification: "json",
+            // Partition projection: auto-discover year/month/day/hour partitions
+            "projection.enabled": "true",
+            "projection.year.type": "integer",
+            "projection.year.range": "2024,2030",
+            "projection.month.type": "integer",
+            "projection.month.range": "1,12",
+            "projection.month.digits": "2",
+            "projection.day.type": "integer",
+            "projection.day.range": "1,31",
+            "projection.day.digits": "2",
+            "projection.hour.type": "integer",
+            "projection.hour.range": "0,23",
+            "projection.hour.digits": "2",
+            "storage.location.template": `s3://${dataLakeBucket.bucketName}/tables/${source.name}/year=\${year}/month=\${month}/day=\${day}/hour=\${hour}/`,
           },
-        }),
-        tags: { Project: PROJECT },
+          partitionKeys: [
+            { name: "year", type: "string" },
+            { name: "month", type: "string" },
+            { name: "day", type: "string" },
+            { name: "hour", type: "string" },
+          ],
+          storageDescriptor: {
+            columns,
+            location: `s3://${dataLakeBucket.bucketName}/tables/${source.name}/`,
+            inputFormat: "org.apache.hadoop.mapred.TextInputFormat",
+            outputFormat:
+              "org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat",
+            serdeInfo: {
+              serializationLibrary: "org.openx.data.jsonserde.JsonSerDe",
+              parameters: { "case.insensitive": "true" },
+            },
+          },
+        },
       });
     }
 
@@ -210,7 +233,7 @@ export class MlcDataLakeStack extends cdk.Stack {
     crawlerTriggerFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["glue:StartCrawler"],
-        resources: allSources.map(
+        resources: s3Sources.map(
           (s) => `arn:aws:glue:${this.region}:${this.account}:crawler/${PROJECT}-${s.name}`
         ),
       })
@@ -498,7 +521,7 @@ export class MlcDataLakeStack extends cdk.Stack {
         },
       }),
       timeout: cdk.Duration.seconds(60),
-      memorySize: 512,
+      memorySize: 3008,
       environment: {
         GLUE_DATABASE,
         ATHENA_WORKGROUP: PROJECT,
@@ -662,6 +685,10 @@ export class MlcDataLakeStack extends cdk.Stack {
     const historyResource = api.root.addResource("history");
     historyResource.addMethod("GET", lambdaIntegration, authMethodOptions);
     historyResource.addCorsPreflight(corsOptions);
+
+    const analyzeResource = api.root.addResource("analyze");
+    analyzeResource.addMethod("POST", lambdaIntegration, authMethodOptions);
+    analyzeResource.addCorsPreflight(corsOptions);
 
     const cacheResource = api.root.addResource("cache");
     const invalidateResource = cacheResource.addResource("invalidate");
