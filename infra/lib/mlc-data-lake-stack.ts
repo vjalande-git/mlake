@@ -773,6 +773,33 @@ export class MlcDataLakeStack extends cdk.Stack {
       ],
     });
 
+    // ===== Cognito: Hosted UI Customization (lake theme) =====
+    const hostedUiCss = `
+      .background-customizable { background: linear-gradient(135deg, #0c2a35 0%, #1a4a5a 40%, #2a6f84 100%); }
+      .banner-customizable { background-color: #1a3a4a; }
+      .logo-customizable { max-width: 180px; }
+      .label-customizable { font-weight: 600; color: #1a3a4a; }
+      .textDescription-customizable { color: #4b8fa6; }
+      .idpDescription-customizable { color: #2a6f84; }
+      .legalText-customizable { color: #6b7280; }
+      .inputField-customizable { border: 1.5px solid #bed9e1; border-radius: 10px; padding: 10px 14px; color: #1a3a4a; }
+      .inputField-customizable:focus { border-color: #4b8fa6; box-shadow: 0 0 0 3px rgba(75, 143, 166, 0.15); }
+      .submitButton-customizable { background: linear-gradient(135deg, #2a6f84, #2b9ec5); border: none; border-radius: 12px; font-weight: 600; padding: 12px 24px; }
+      .submitButton-customizable:hover { background: linear-gradient(135deg, #3e7f95, #3bb2dc); }
+      .redirect-customizable { color: #2b9ec5; }
+      .errorMessage-customizable { border-radius: 8px; }
+    `;
+
+    new cognito.CfnUserPoolUICustomizationAttachment(
+      this,
+      "HostedUiCustomization",
+      {
+        userPoolId: userPool.userPoolId,
+        clientId: userPoolClient.userPoolClientId,
+        css: hostedUiCss,
+      }
+    );
+
     // ===== Outputs =====
     new cdk.CfnOutput(this, "DataLakeBucketName", {
       value: dataLakeBucket.bucketName,

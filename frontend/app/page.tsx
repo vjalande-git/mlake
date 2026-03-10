@@ -1,49 +1,42 @@
 "use client";
 
-import { useState, useCallback, useEffect } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Header } from "@/components/header";
 import { TableChips } from "@/components/table-chips";
 import { QueryInput } from "@/components/query-input";
-import { QuerySteps } from "@/components/query-steps";
+import { TimelineCard } from "@/components/timeline-card";
 import { SuggestedQueries } from "@/components/suggested-queries";
 import { HistoryPanel } from "@/components/history-panel";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth-provider";
 import { runQuery as apiRunQuery, fetchHistory, invalidateCache, fetchTables } from "@/lib/api";
-import type { StepStatus, HistoryQuery, TableInfo } from "@/lib/types";
+import type { HistoryQuery, TableInfo, TimelineEntry } from "@/lib/types";
 
-interface StepData {
-  status: StepStatus;
-  title: string;
-  time?: string;
+let entryCounter = 0;
+function newEntryId() {
+  return `entry-${++entryCounter}-${Date.now()}`;
 }
-
-const INITIAL_STEPS: [StepData, StepData, StepData] = [
-  { status: "pending", title: "Generating SQL from your question" },
-  { status: "pending", title: "Executing query on Athena" },
-  { status: "pending", title: "Results" },
-];
 
 export default function Home() {
   const [question, setQuestion] = useState("");
   const [isRunning, setIsRunning] = useState(false);
-  const [steps, setSteps] = useState<[StepData, StepData, StepData]>(INITIAL_STEPS);
-  const [sqlText, setSqlText] = useState<string | undefined>();
-  const [executionMessage, setExecutionMessage] = useState<string | undefined>();
-  const [errorMessage, setErrorMessage] = useState<string | undefined>();
-  const [errorStep, setErrorStep] = useState<number | undefined>();
-  const [resultColumns, setResultColumns] = useState<string[] | undefined>();
-  const [resultRows, setResultRows] = useState<Record<string, unknown>[] | undefined>();
-  const [resultRowCount, setResultRowCount] = useState<number | undefined>();
+  const [timeline, setTimeline] = useState<TimelineEntry[]>([]);
 
-  const [hasQueried, setHasQueried] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyQueries, setHistoryQueries] = useState<HistoryQuery[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [tables, setTables] = useState<TableInfo[]>([]);
 
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [loginError, setLoginError] = useState("");
+  const [loginLoading, setLoginLoading] = useState(false);
+  const [needsNewPassword, setNeedsNewPassword] = useState(false);
+  const [newPassword, setNewPassword] = useState("");
+
   const { showToast } = useToast();
-  const { user, loading: authLoading, signIn } = useAuth();
+  const { user, loading: authLoading, signIn, confirmNewPassword } = useAuth();
+  const bottomRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     fetchTables()
@@ -51,95 +44,95 @@ export default function Home() {
       .catch(() => {});
   }, []);
 
-  const updateStep = useCallback(
-    (index: number, update: Partial<StepData>) => {
-      setSteps((prev) => {
-        const next = [...prev] as [StepData, StepData, StepData];
-        next[index] = { ...next[index], ...update };
-        return next;
-      });
-    },
-    []
-  );
+  // Scroll to bottom when timeline grows
+  useEffect(() => {
+    if (timeline.length > 0) {
+      setTimeout(() => {
+        bottomRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+      }, 100);
+    }
+  }, [timeline.length]);
 
-  const resetState = useCallback(() => {
-    setSteps([...INITIAL_STEPS] as [StepData, StepData, StepData]);
-    setSqlText(undefined);
-    setExecutionMessage(undefined);
-    setErrorMessage(undefined);
-    setErrorStep(undefined);
-    setResultColumns(undefined);
-    setResultRows(undefined);
-    setResultRowCount(undefined);
-  }, []);
-
-  const executeQuery = useCallback(async (queryText: string) => {
+  const executeQuery = useCallback(async (queryText: string, parentId?: string) => {
     const trimmed = queryText.trim();
     if (!trimmed) return;
 
-    setIsRunning(true);
-    setHasQueried(true);
-    resetState();
+    const entryId = newEntryId();
 
-    updateStep(0, { status: "active" });
+    // Add a new timeline entry in "generating" state
+    const newEntry: TimelineEntry = {
+      id: entryId,
+      question: trimmed,
+      status: "generating",
+      triggeredBy: parentId,
+    };
+
+    setTimeline((prev) => [...prev, newEntry]);
+    setIsRunning(true);
 
     const t0 = performance.now();
 
     try {
       const data = await apiRunQuery(trimmed);
-      const t1 = performance.now();
-      const totalTime = ((t1 - t0) / 1000).toFixed(1);
+      const elapsed = performance.now() - t0;
 
-      setSqlText(data.sql);
-      updateStep(0, { status: "done", time: totalTime });
-
-      updateStep(1, { status: "active" });
-
-      if (data.error) {
-        setErrorMessage(data.error);
-        setErrorStep(2);
-        updateStep(1, { status: "error", time: totalTime });
-        return;
-      }
-
-      const execTime = data.execution_time_ms
-        ? (data.execution_time_ms / 1000).toFixed(1)
-        : totalTime;
-
-      setExecutionMessage("Query executed successfully");
-      updateStep(1, { status: "done", time: execTime });
-
-      setResultColumns(data.columns);
-      setResultRows(data.rows);
-      setResultRowCount(data.row_count);
-      updateStep(2, { status: "done", time: totalTime });
+      setTimeline((prev) =>
+        prev.map((e) =>
+          e.id === entryId
+            ? {
+                ...e,
+                sql: data.sql,
+                status: data.error ? "error" : "done",
+                columns: data.columns,
+                rows: data.rows,
+                rowCount: data.row_count,
+                truncated: data.truncated,
+                downloadUrl: data.download_url ?? undefined,
+                executionTimeMs: data.execution_time_ms || Math.round(elapsed),
+                error: data.error ?? undefined,
+              }
+            : e
+        )
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : "Unknown error";
-      setErrorMessage(`Network error: ${message}`);
-      setErrorStep(1);
-      updateStep(0, { status: "error" });
+      setTimeline((prev) =>
+        prev.map((e) =>
+          e.id === entryId
+            ? { ...e, status: "error", error: `Network error: ${message}` }
+            : e
+        )
+      );
     } finally {
       setIsRunning(false);
     }
-  }, [resetState, updateStep]);
+  }, []);
 
   const handleGoHome = useCallback(() => {
     setQuestion("");
-    setHasQueried(false);
+    setTimeline([]);
     setHistoryVisible(false);
-    resetState();
-  }, [resetState]);
+  }, []);
 
   const handleRunQuery = useCallback(() => {
     if (!isRunning) {
       executeQuery(question);
+      setQuestion("");
     }
   }, [question, isRunning, executeQuery]);
 
   const handleSelectSuggestion = useCallback(
     (q: string) => {
-      setQuestion(q);
+      setQuestion("");
       executeQuery(q);
+    },
+    [executeQuery]
+  );
+
+  const handleFollowUp = useCallback(
+    (q: string, parentId?: string) => {
+      setQuestion("");
+      executeQuery(q, parentId);
     },
     [executeQuery]
   );
@@ -149,10 +142,8 @@ export default function Home() {
       setHistoryVisible(false);
       return;
     }
-
     setHistoryLoading(true);
     setHistoryVisible(true);
-
     try {
       const data = await fetchHistory(10);
       setHistoryQueries(data.queries || []);
@@ -174,7 +165,7 @@ export default function Home() {
 
   const handleSelectHistory = useCallback(
     (q: string) => {
-      setQuestion(q);
+      setQuestion("");
       setHistoryVisible(false);
       executeQuery(q);
     },
@@ -183,43 +174,142 @@ export default function Home() {
 
   if (authLoading) {
     return (
-      <div className="mx-auto max-w-[960px] px-6 py-12">
-        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} onGoHome={handleGoHome} />
-        <div className="mt-24 flex flex-col items-center gap-3">
-          <span className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-blue-2 border-t-blue-7" />
-          <p className="text-[13px] text-dimmer">Loading...</p>
+      <div className="fixed inset-0 flex items-center justify-center">
+        <div
+          className="absolute inset-0 bg-cover bg-center bg-no-repeat"
+          style={{ backgroundImage: "url('/lake-bg.jpg')" }}
+        />
+        <div className="absolute inset-0 bg-black/30 backdrop-blur-[2px]" />
+        <div className="relative z-10 flex flex-col items-center gap-3">
+          <span className="inline-block h-6 w-6 animate-spin rounded-full border-2 border-white/30 border-t-white" />
+          <p className="text-[13px] text-white/70">Loading...</p>
         </div>
       </div>
     );
   }
 
   if (!user) {
+    const handleLogin = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setLoginError("");
+      setLoginLoading(true);
+      try {
+        const result = await signIn(loginEmail, loginPassword);
+        if (result.nextStep === "NEW_PASSWORD_REQUIRED") {
+          setNeedsNewPassword(true);
+        }
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Sign in failed";
+        setLoginError(msg);
+      } finally {
+        setLoginLoading(false);
+      }
+    };
+
+    const handleNewPassword = async (e: React.FormEvent) => {
+      e.preventDefault();
+      setLoginError("");
+      setLoginLoading(true);
+      try {
+        await confirmNewPassword(newPassword);
+        setNeedsNewPassword(false);
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : "Password change failed";
+        setLoginError(msg);
+      } finally {
+        setLoginLoading(false);
+      }
+    };
+
     return (
-      <div className="mx-auto max-w-[960px] px-6 py-12">
-        <Header onToggleHistory={handleToggleHistory} onRefreshCache={handleRefreshCache} onGoHome={handleGoHome} />
-        <div className="mt-24 flex flex-col items-center gap-4">
-          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-br from-blue-7 to-sea-8 shadow-md">
-            <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-              <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-              <line x1="12" y1="22.08" x2="12" y2="12" />
-            </svg>
-          </div>
-          <h2 className="text-lg font-bold text-heading">Welcome to Data Lake</h2>
-          <p className="text-[14px] text-muted">Sign in to query your data in plain English.</p>
-          <button
-            onClick={signIn}
-            className="mt-2 cursor-pointer rounded-xl bg-gradient-to-r from-blue-8 to-sea-8 px-6 py-3 text-[14px] font-semibold text-white shadow-md transition-all hover:from-blue-9 hover:to-accent hover:shadow-lg"
-          >
-            Sign In
-          </button>
+      <div className="fixed inset-0 flex items-center justify-center">
+        <div
+          className="absolute inset-0 bg-cover bg-center bg-no-repeat"
+          style={{ backgroundImage: "url('/lake-bg.jpg')" }}
+        />
+        <div className="absolute inset-0 bg-black/30 backdrop-blur-[2px]" />
+
+        <div className="relative z-10 flex w-full max-w-sm flex-col items-center gap-5 rounded-3xl border border-white/20 bg-white/10 px-10 py-10 shadow-2xl backdrop-blur-xl">
+          <img src="/mlake.png" alt="M Lake" className="h-16 w-16 rounded-2xl shadow-lg" />
+          <h2 className="text-xl font-bold text-white drop-shadow-md">
+            {needsNewPassword ? "Set New Password" : "Welcome to M Lake"}
+          </h2>
+          <p className="text-[13px] text-white/70">
+            {needsNewPassword
+              ? "You must set a new password to continue."
+              : "Sign in to query your data in plain English."}
+          </p>
+
+          {loginError && (
+            <div className="w-full rounded-xl border border-red-400/30 bg-red-500/20 px-4 py-2.5 text-[13px] text-red-200 backdrop-blur-sm">
+              {loginError}
+            </div>
+          )}
+
+          {needsNewPassword ? (
+            <form onSubmit={handleNewPassword} className="flex w-full flex-col gap-3">
+              <input
+                type="password"
+                placeholder="New password"
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+                className="w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-[14px] text-white placeholder-white/40 backdrop-blur-sm outline-none transition-all focus:border-white/40 focus:bg-white/15"
+              />
+              <button
+                type="submit"
+                disabled={loginLoading}
+                className="mt-1 w-full cursor-pointer rounded-xl bg-white/20 py-3 text-[14px] font-semibold text-white shadow-lg backdrop-blur-sm border border-white/30 transition-all hover:bg-white/30 hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {loginLoading ? "Updating..." : "Set Password"}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleLogin} className="flex w-full flex-col gap-3">
+              <input
+                type="email"
+                placeholder="Email"
+                value={loginEmail}
+                onChange={(e) => setLoginEmail(e.target.value)}
+                required
+                autoComplete="email"
+                className="w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-[14px] text-white placeholder-white/40 backdrop-blur-sm outline-none transition-all focus:border-white/40 focus:bg-white/15"
+              />
+              <input
+                type="password"
+                placeholder="Password"
+                value={loginPassword}
+                onChange={(e) => setLoginPassword(e.target.value)}
+                required
+                autoComplete="current-password"
+                className="w-full rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-[14px] text-white placeholder-white/40 backdrop-blur-sm outline-none transition-all focus:border-white/40 focus:bg-white/15"
+              />
+              <button
+                type="submit"
+                disabled={loginLoading}
+                className="mt-1 w-full cursor-pointer rounded-xl bg-white/20 py-3 text-[14px] font-semibold text-white shadow-lg backdrop-blur-sm border border-white/30 transition-all hover:bg-white/30 hover:shadow-xl disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {loginLoading ? "Signing in..." : "Sign In"}
+              </button>
+            </form>
+          )}
         </div>
       </div>
     );
   }
 
+  const hasQueried = timeline.length > 0;
+
   return (
-    <div className="mx-auto max-w-[960px] px-6 py-12">
+    <div className="relative min-h-screen">
+      {/* Lake background */}
+      <div
+        className="fixed inset-0 bg-cover bg-center bg-no-repeat"
+        style={{ backgroundImage: "url('/lake-bg.jpg')" }}
+      />
+      <div className="fixed inset-0 bg-black/40 backdrop-blur-[2px]" />
+
+      <div className="relative z-10 mx-auto max-w-[960px] px-6 py-12">
       <Header
         onToggleHistory={handleToggleHistory}
         onRefreshCache={handleRefreshCache}
@@ -242,18 +332,23 @@ export default function Home() {
       {!hasQueried && (
         <SuggestedQueries onSelect={handleSelectSuggestion} />
       )}
-      <QuerySteps
-        steps={steps}
-        sqlText={sqlText}
-        executionMessage={executionMessage}
-        errorMessage={errorMessage}
-        errorStep={errorStep}
-        resultColumns={resultColumns}
-        resultRows={resultRows}
-        resultRowCount={resultRowCount}
-        tables={tables}
-        onSelectQuery={handleSelectSuggestion}
-      />
+
+      {/* Timeline */}
+      {hasQueried && (
+        <div className="mt-6 space-y-6">
+          {timeline.map((entry, i) => (
+            <TimelineCard
+              key={entry.id}
+              entry={entry}
+              tables={tables}
+              onFollowUp={(q) => handleFollowUp(q, entry.id)}
+              isLatest={i === timeline.length - 1}
+            />
+          ))}
+          <div ref={bottomRef} />
+        </div>
+      )}
+      </div>
     </div>
   );
 }

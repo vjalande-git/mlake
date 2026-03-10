@@ -39,7 +39,7 @@ export function TableChips({ onSelectQuery }: TableChipsProps) {
   return (
     <div className="mb-8">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="mr-1 text-[12px] font-medium uppercase tracking-wider text-dimmer">
+        <span className="mr-1 text-[12px] font-medium uppercase tracking-wider text-white/50">
           Tables
         </span>
         {tables.map((table) => {
@@ -54,17 +54,17 @@ export function TableChips({ onSelectQuery }: TableChipsProps) {
             <button
               key={table.name}
               onClick={() => setExpandedTable(isExpanded ? null : table.name)}
-              className={`group flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-[5px] text-[12px] font-medium shadow-sm transition-all ${
+              className={`group flex cursor-pointer items-center gap-1.5 rounded-full border px-3 py-[5px] text-[12px] font-medium shadow-sm backdrop-blur-sm transition-all ${
                 isExpanded
-                  ? "border-blue-4 bg-blue-0 text-accent shadow-md"
-                  : "border-border bg-card text-subtitle hover:border-blue-3 hover:shadow-md"
+                  ? "border-white/40 bg-white/25 text-white shadow-md"
+                  : "border-white/20 bg-white/10 text-white/80 hover:border-white/30 hover:bg-white/20 hover:shadow-md"
               }`}
             >
               <span
                 className={`inline-block h-[7px] w-[7px] rounded-full ${dotColor}`}
               />
               {table.name}
-              <span className={`transition-colors ${isExpanded ? "text-accent" : "text-dimmer group-hover:text-muted"}`}>
+              <span className={`transition-colors ${isExpanded ? "text-white/70" : "text-white/40 group-hover:text-white/60"}`}>
                 {colCount}
               </span>
             </button>

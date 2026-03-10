@@ -17,8 +17,12 @@ const inter = Inter({
 });
 
 export const metadata: Metadata = {
-  title: "MLC Data Lake",
+  title: "M Lake",
   description: "Query your data in plain English",
+  icons: {
+    icon: "/mlake.png",
+    apple: "/mlake.png",
+  },
 };
 
 export default function RootLayout({

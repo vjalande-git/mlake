@@ -11,20 +11,13 @@ import {
 import {
   fetchAuthSession,
   signOut,
-  signInWithRedirect,
+  signIn,
+  confirmSignIn,
   getCurrentUser,
 } from "aws-amplify/auth";
-import { Hub } from "aws-amplify/utils";
 import { configureAmplify } from "@/lib/amplify-config";
 
 configureAmplify();
-
-/** Check if current URL has an OAuth callback code from Cognito. */
-function hasOAuthCode(): boolean {
-  if (typeof window === "undefined") return false;
-  const params = new URLSearchParams(window.location.search);
-  return params.has("code");
-}
 
 interface AuthUser {
   username: string;
@@ -34,7 +27,8 @@ interface AuthUser {
 interface AuthContextValue {
   user: AuthUser | null;
   loading: boolean;
-  signIn: () => void;
+  signIn: (email: string, password: string) => Promise<{ nextStep?: string }>;
+  confirmNewPassword: (newPassword: string) => Promise<void>;
   signOut: () => Promise<void>;
   getToken: () => Promise<string | null>;
 }
@@ -42,7 +36,8 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue>({
   user: null,
   loading: true,
-  signIn: () => {},
+  signIn: async () => ({}),
+  confirmNewPassword: async () => {},
   signOut: async () => {},
   getToken: async () => null,
 });
@@ -57,14 +52,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const checkUser = useCallback(async () => {
     try {
-      // If there's an OAuth code in the URL, give Amplify time to exchange it
-      if (hasOAuthCode()) {
-        // Amplify auto-handles the code exchange on page load.
-        // fetchAuthSession triggers the exchange if tokens aren't cached yet.
-        await fetchAuthSession();
-        // Clean the URL after code exchange
-        window.history.replaceState({}, "", window.location.pathname);
-      }
       const currentUser = await getCurrentUser();
       const session = await fetchAuthSession();
       const email = session.tokens?.idToken?.payload?.email as string | undefined;
@@ -78,22 +65,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     checkUser();
-
-    const unsubscribe = Hub.listen("auth", ({ payload }) => {
-      if (payload.event === "signInWithRedirect") {
-        checkUser();
-      }
-      if (payload.event === "signInWithRedirect_failure") {
-        setLoading(false);
-      }
-    });
-
-    return unsubscribe;
   }, [checkUser]);
 
-  const handleSignIn = useCallback(() => {
-    signInWithRedirect();
-  }, []);
+  const handleSignIn = useCallback(
+    async (email: string, password: string): Promise<{ nextStep?: string }> => {
+      const result = await signIn({ username: email, password });
+      if (result.nextStep?.signInStep === "CONFIRM_SIGN_IN_WITH_NEW_PASSWORD_REQUIRED") {
+        return { nextStep: "NEW_PASSWORD_REQUIRED" };
+      }
+      if (result.isSignedIn) {
+        await checkUser();
+      }
+      return {};
+    },
+    [checkUser]
+  );
+
+  const handleConfirmNewPassword = useCallback(
+    async (newPassword: string) => {
+      await confirmSignIn({ challengeResponse: newPassword });
+      await checkUser();
+    },
+    [checkUser]
+  );
 
   const handleSignOut = useCallback(async () => {
     await signOut();
@@ -115,6 +109,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         user,
         loading,
         signIn: handleSignIn,
+        confirmNewPassword: handleConfirmNewPassword,
         signOut: handleSignOut,
         getToken,
       }}

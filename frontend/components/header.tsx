@@ -17,18 +17,12 @@ export function Header({ onToggleHistory, onRefreshCache, onGoHome }: HeaderProp
         onClick={onGoHome}
         className="flex cursor-pointer items-center gap-3.5 rounded-xl px-1 py-1 transition-opacity hover:opacity-80"
       >
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-blue-7 to-sea-8 shadow-sm">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z" />
-            <polyline points="3.27 6.96 12 12.01 20.73 6.96" />
-            <line x1="12" y1="22.08" x2="12" y2="12" />
-          </svg>
-        </div>
+        <img src="/mlake.png" alt="M Lake" className="h-10 w-10 rounded-xl shadow-sm" />
         <div className="text-left">
-          <h1 className="text-xl font-bold tracking-tight text-heading">
-            Data Lake
+          <h1 className="text-xl font-bold tracking-tight text-white drop-shadow-sm">
+            M Lake
           </h1>
-          <p className="text-[12px] text-dimmer">
+          <p className="text-[12px] text-white/60">
             Query your data in plain English
           </p>
         </div>
@@ -39,7 +33,7 @@ export function Header({ onToggleHistory, onRefreshCache, onGoHome }: HeaderProp
             <button
               onClick={onToggleHistory}
               title="Query history"
-              className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-muted transition-all hover:bg-blue-0 hover:text-accent"
+              className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-white/70 transition-all hover:bg-white/10 hover:text-white"
             >
               <span className="flex items-center gap-1.5">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -52,7 +46,7 @@ export function Header({ onToggleHistory, onRefreshCache, onGoHome }: HeaderProp
             <button
               onClick={onRefreshCache}
               title="Refresh schema cache"
-              className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-muted transition-all hover:bg-blue-0 hover:text-accent"
+              className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-white/70 transition-all hover:bg-white/10 hover:text-white"
             >
               <span className="flex items-center gap-1.5">
                 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -61,17 +55,17 @@ export function Header({ onToggleHistory, onRefreshCache, onGoHome }: HeaderProp
                 Refresh
               </span>
             </button>
-            <div className="mx-1.5 h-5 w-px bg-border" />
+            <div className="mx-1.5 h-5 w-px bg-white/20" />
           </>
         )}
         {!loading && user && (
           <div className="flex items-center gap-2">
-            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-blue-0 text-[11px] font-bold text-accent">
+            <div className="flex h-7 w-7 items-center justify-center rounded-full bg-white/20 text-[11px] font-bold text-white backdrop-blur-sm">
               {(user.email || user.username).charAt(0).toUpperCase()}
             </div>
             <button
               onClick={signOut}
-              className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-muted transition-all hover:bg-error-bg hover:text-error"
+              className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-white/70 transition-all hover:bg-red-500/20 hover:text-red-300"
             >
               Sign Out
             </button>
