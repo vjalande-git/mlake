@@ -16,6 +16,7 @@ import * as targets from "aws-cdk-lib/aws-events-targets";
 import * as lambdaEventSources from "aws-cdk-lib/aws-lambda-event-sources";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as cognito from "aws-cdk-lib/aws-cognito";
+import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 import * as path from "path";
 import * as fs from "fs";
@@ -344,6 +345,13 @@ export class MlcDataLakeStack extends cdk.Stack {
 
       dataLakeBucket.grantWrite(streamProcessorFn);
 
+      // DLQ for poison records that fail after bisect + retries
+      const streamDlq = new sqs.Queue(this, "StreamProcessorDLQ", {
+        queueName: `${PROJECT}-stream-processor-dlq`,
+        retentionPeriod: cdk.Duration.days(14),
+        encryption: sqs.QueueEncryption.SQS_MANAGED,
+      });
+
       // Wire same-account DynamoDB streams directly
       for (const source of sameAccountDynamo) {
         streamProcessorFn.addEventSource(
@@ -359,6 +367,7 @@ export class MlcDataLakeStack extends cdk.Stack {
               retryAttempts: 3,
               bisectBatchOnError: true,
               reportBatchItemFailures: true,
+              onFailure: new lambdaEventSources.SqsDlq(streamDlq),
             }
           )
         );
