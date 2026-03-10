@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import time
 import logging
+from urllib.parse import urlparse
 from typing import Optional, Tuple
 
 import boto3
@@ -16,10 +17,13 @@ import boto3
 logger = logging.getLogger(__name__)
 
 athena = boto3.client("athena")
+s3 = boto3.client("s3")
 
-MAX_POLL_SECONDS = 60
+MAX_POLL_SECONDS = 120
 INITIAL_POLL_INTERVAL = 0.5
 MAX_POLL_INTERVAL = 5.0
+MAX_RETURN_ROWS = 1000
+PRESIGNED_URL_EXPIRY = 3600  # 1 hour
 
 
 def execute_query(sql: str, database: str, workgroup: str, output_location: str) -> dict:
@@ -43,7 +47,7 @@ def execute_query(sql: str, database: str, workgroup: str, output_location: str)
     logger.info(f"Started Athena query {query_id}: {sql[:200]}")
 
     try:
-        state, execution_time_ms = _wait_for_completion(query_id)
+        state, execution_time_ms, output_uri = _wait_for_completion(query_id)
     except TimeoutError as e:
         logger.error(str(e))
         return {"error": str(e), "state": "TIMEOUT", "query_id": query_id, "sql": sql}
@@ -56,38 +60,61 @@ def execute_query(sql: str, database: str, workgroup: str, output_location: str)
     result = _fetch_results(query_id, sql)
     if execution_time_ms is not None:
         result["execution_time_ms"] = execution_time_ms
+
+    # Only generate presigned URL when results are truncated (>1000 rows).
+    # Small results can be exported client-side from AG Grid.
+    if output_uri and result.get("truncated"):
+        try:
+            download_url = _generate_presigned_url(output_uri)
+            result["download_url"] = download_url
+        except Exception as e:
+            logger.warning(f"Failed to generate presigned URL: {e}")
+
     return result
 
 
-def _wait_for_completion(query_id: str) -> Tuple[str, Optional[int]]:
+def _wait_for_completion(query_id: str) -> Tuple[str, Optional[int], Optional[str]]:
     """Poll for query completion with exponential backoff.
 
-    Returns (state, execution_time_ms).
+    Returns (state, execution_time_ms, output_location).
     """
     elapsed = 0.0
     poll_interval = INITIAL_POLL_INTERVAL
 
     while elapsed < MAX_POLL_SECONDS:
         execution = athena.get_query_execution(QueryExecutionId=query_id)
-        status = execution["QueryExecution"]["Status"]
+        qe = execution["QueryExecution"]
+        status = qe["Status"]
         state = status["State"]
 
         if state in ("SUCCEEDED", "FAILED", "CANCELLED"):
-            stats = execution["QueryExecution"].get("Statistics", {})
+            stats = qe.get("Statistics", {})
             exec_time = stats.get("TotalExecutionTimeInMillis")
             data_scanned = stats.get("DataScannedInBytes", 0)
+            output_uri = qe.get("ResultConfiguration", {}).get("OutputLocation")
             logger.info(
                 f"Query {query_id} {state}: "
                 f"exec_time={exec_time}ms, data_scanned={data_scanned / 1024 / 1024:.2f}MB"
             )
-            return state, exec_time
+            return state, exec_time, output_uri
 
         time.sleep(poll_interval)
         elapsed += poll_interval
-        # Exponential backoff capped at MAX_POLL_INTERVAL
         poll_interval = min(poll_interval * 1.5, MAX_POLL_INTERVAL)
 
     raise TimeoutError(f"Athena query {query_id} did not complete within {MAX_POLL_SECONDS}s")
+
+
+def _generate_presigned_url(s3_uri: str) -> str:
+    """Generate a presigned URL from an S3 URI (s3://bucket/key)."""
+    parsed = urlparse(s3_uri)
+    bucket = parsed.netloc
+    key = parsed.path.lstrip("/")
+    return s3.generate_presigned_url(
+        "get_object",
+        Params={"Bucket": bucket, "Key": key},
+        ExpiresIn=PRESIGNED_URL_EXPIRY,
+    )
 
 
 def _fetch_results(query_id: str, sql: str) -> dict:
@@ -101,12 +128,17 @@ def _fetch_results(query_id: str, sql: str) -> dict:
     columns = [col["VarCharValue"] for col in rows[0]["Data"]]
     data_rows = _parse_rows(rows[1:], columns)
 
-    # Handle pagination
-    while results.get("NextToken"):
+    # Paginate only until we have enough rows — don't scan all pages
+    while results.get("NextToken") and len(data_rows) < MAX_RETURN_ROWS:
         results = athena.get_query_results(
             QueryExecutionId=query_id, NextToken=results["NextToken"]
         )
         data_rows.extend(_parse_rows(results["ResultSet"]["Rows"], columns))
+
+    # If there are still more pages, results are truncated
+    truncated = len(data_rows) > MAX_RETURN_ROWS or bool(results.get("NextToken"))
+    if len(data_rows) > MAX_RETURN_ROWS:
+        data_rows = data_rows[:MAX_RETURN_ROWS]
 
     return {
         "columns": columns,
@@ -114,6 +146,7 @@ def _fetch_results(query_id: str, sql: str) -> dict:
         "row_count": len(data_rows),
         "query_id": query_id,
         "sql": sql,
+        "truncated": truncated,
     }
 
 

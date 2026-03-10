@@ -27,6 +27,10 @@ from pydantic import BaseModel, Field
 from services.schema_service import get_database_tables, get_schema_description, invalidate_cache
 from services.nlq_service import text_to_sql, SQLValidationError, MAX_QUESTION_LENGTH
 from services.athena_service import execute_query
+from services.analysis_service import analyze_results
+from services.visualization_service import recommend_visualization
+from services.refinement_service import suggest_refinements
+from services.summary_service import summarize_large_result
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -59,12 +63,45 @@ class QueryRequest(BaseModel):
     table: Optional[str] = None
 
 
+class AnalyzeRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    sql: str = Field(..., min_length=1)
+    columns: list[str] = []
+    rows: list[dict] = []
+    row_count: int = 0
+
+
+class VisualizeRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    sql: str = Field(..., min_length=1)
+    columns: list[str] = []
+    rows: list[dict] = []
+    row_count: int = 0
+
+
+class RefineRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    sql: Optional[str] = None
+    error: Optional[str] = None
+
+
+class SummarizeRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    sql: str = Field(..., min_length=1)
+    columns: list[str] = []
+    rows: list[dict] = []
+    row_count: int = 0
+    total_rows: int = 0
+
+
 class QueryResponse(BaseModel):
     question: str
     sql: str
     columns: list = []
     rows: list = []
     row_count: int = 0
+    truncated: bool = False
+    download_url: Optional[str] = None
     execution_time_ms: Optional[int] = None
     error: Optional[str] = None
 
@@ -156,6 +193,8 @@ def query(request: QueryRequest):
         columns=result.get("columns", []),
         rows=result.get("rows", []),
         row_count=result.get("row_count", 0),
+        truncated=result.get("truncated", False),
+        download_url=result.get("download_url"),
         execution_time_ms=result.get("execution_time_ms", elapsed_ms),
         error=result.get("error"),
     )
@@ -174,6 +213,84 @@ def query(request: QueryRequest):
         return response
 
     return response
+
+
+@app.post("/analyze")
+def analyze(request: AnalyzeRequest):
+    """Analyze query results and return business insights."""
+    if not request.rows:
+        raise HTTPException(status_code=400, detail="No data to analyze")
+
+    try:
+        insights = analyze_results(
+            question=request.question,
+            sql=request.sql,
+            columns=request.columns,
+            rows=request.rows,
+            row_count=request.row_count,
+        )
+        return {"insights": insights}
+    except Exception as e:
+        logger.error(f"Analysis failed: {e}", exc_info=True)
+        raise HTTPException(status_code=502, detail="Failed to generate insights. Please try again.")
+
+
+@app.post("/visualize")
+def visualize(request: VisualizeRequest):
+    """Recommend a chart type and configuration for query results."""
+    if not request.rows:
+        return {"chart_type": "none", "reason": "No data to visualize"}
+
+    try:
+        config = recommend_visualization(
+            question=request.question,
+            sql=request.sql,
+            columns=request.columns,
+            rows=request.rows,
+            row_count=request.row_count,
+        )
+        return config
+    except Exception as e:
+        logger.error(f"Visualization recommendation failed: {e}", exc_info=True)
+        return {"chart_type": "none", "reason": "Failed to generate visualization recommendation"}
+
+
+@app.post("/refine")
+def refine(request: RefineRequest):
+    """Suggest alternative queries when the original fails or returns empty."""
+    schema = get_schema_description(DATABASE)
+    try:
+        result = suggest_refinements(
+            question=request.question,
+            sql=request.sql,
+            error=request.error,
+            schema_description=schema,
+        )
+        return result
+    except Exception as e:
+        logger.error(f"Refinement suggestion failed: {e}", exc_info=True)
+        return {"diagnosis": "Unable to suggest alternatives.", "suggestions": []}
+
+
+@app.post("/summarize")
+def summarize(request: SummarizeRequest):
+    """Generate an executive summary for large result sets."""
+    if not request.rows:
+        raise HTTPException(status_code=400, detail="No data to summarize")
+
+    try:
+        summary = summarize_large_result(
+            question=request.question,
+            sql=request.sql,
+            columns=request.columns,
+            rows=request.rows,
+            row_count=request.row_count,
+            total_rows=request.total_rows,
+        )
+        return {"summary": summary}
+    except Exception as e:
+        logger.error(f"Summarization failed: {e}", exc_info=True)
+        raise HTTPException(status_code=502, detail="Failed to generate summary.")
 
 
 @app.get("/history")

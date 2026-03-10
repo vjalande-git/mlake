@@ -5,6 +5,7 @@ import type { StepStatus, TableInfo } from "@/lib/types";
 import { parseSqlExplanation } from "@/lib/sql-explain";
 import { ResultsTable } from "./results-table";
 import { QueryHelp } from "./query-help";
+import { InsightsPanel } from "./insights-panel";
 
 interface StepData {
   status: StepStatus;
@@ -15,6 +16,7 @@ interface StepData {
 
 interface QueryStepsProps {
   steps: [StepData, StepData, StepData];
+  question?: string;
   sqlText?: string;
   executionMessage?: string;
   errorMessage?: string;
@@ -168,6 +170,7 @@ function SqlExplainer({ sql }: { sql: string }) {
 
 export function QuerySteps({
   steps,
+  question,
   sqlText,
   executionMessage,
   errorMessage,
@@ -281,6 +284,16 @@ export function QuerySteps({
                       <QueryHelp
                         rowCount={0}
                         tables={tables}
+                        onSelectQuery={onSelectQuery}
+                      />
+                    )}
+                    {!hasEmptyResult && question && sqlText && (
+                      <InsightsPanel
+                        question={question}
+                        sql={sqlText}
+                        columns={resultColumns}
+                        rows={resultRows}
+                        rowCount={resultRowCount ?? 0}
                         onSelectQuery={onSelectQuery}
                       />
                     )}

@@ -4,6 +4,14 @@ import type {
   QueryResponse,
   HistoryResponse,
   CacheInvalidateResponse,
+  AnalyzeRequest,
+  AnalyzeResponse,
+  VisualizeRequest,
+  VisualizeResponse,
+  RefineRequest,
+  RefineResponse,
+  SummarizeRequest,
+  SummarizeResponse,
 } from "./types";
 
 const API_BASE =
@@ -64,8 +72,40 @@ export async function fetchHistory(
   return request<HistoryResponse>(`/history?limit=${limit}`);
 }
 
+export async function analyzeResults(data: AnalyzeRequest): Promise<AnalyzeResponse> {
+  return request<AnalyzeResponse>("/analyze", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
 export async function invalidateCache(): Promise<CacheInvalidateResponse> {
   return request<CacheInvalidateResponse>("/cache/invalidate", {
     method: "POST",
+  });
+}
+
+export async function recommendVisualization(data: VisualizeRequest): Promise<VisualizeResponse> {
+  return request<VisualizeResponse>("/visualize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function suggestRefinements(data: RefineRequest): Promise<RefineResponse> {
+  return request<RefineResponse>("/refine", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function summarizeLargeResult(data: SummarizeRequest): Promise<SummarizeResponse> {
+  return request<SummarizeResponse>("/summarize", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
   });
 }

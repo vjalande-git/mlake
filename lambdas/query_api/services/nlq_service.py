@@ -28,7 +28,7 @@ Rules:
 - Always qualify table names with the database name when provided
 - Use partition columns in WHERE clauses when relevant for performance
 - For "latest" data queries, use the most recent partition values
-- Use LIMIT 100 by default unless the user specifies a different limit
+- Do NOT add LIMIT unless the user explicitly asks for a specific number of rows (e.g. "top 10", "show 5")
 - Never generate DDL, DML (INSERT/UPDATE/DELETE), or any data-modifying statements
 - For aggregations, always include meaningful column aliases
 - Use CAST only when a column is string type but holds numbers. Never CAST columns that are already double/bigint.
@@ -36,6 +36,7 @@ Rules:
 - For string columns, you may use both IS NOT NULL and != '' checks.
 - IMPORTANT: Always use the EXACT column names from the schema. Column names differ between tables (e.g., "brandname" in items vs "brand_name" in asp_export). Never guess column names.
 - IMPORTANT: Use the EXACT enum values listed in column descriptions. For example, marketplace values use full names like AMAZON_UNITED_KINGDOM (not AMAZON_UK), AMAZON_GERMANY (not AMAZON_DE). Check column descriptions for valid values.
+- For ISO 8601 timestamp strings (e.g. "2026-01-06T10:39:36.816702Z"), use from_iso8601_timestamp() to parse them, NOT date_parse(). Example: from_iso8601_timestamp(created_at) or CAST(created_at AS timestamp). For date comparisons, use: from_iso8601_timestamp(col) > timestamp '2026-01-01 00:00:00'
 
 Data source types:
 
@@ -52,6 +53,11 @@ Data source types:
    - No stream metadata columns
    - Query directly as regular tables
 
+3. Compacted tables (source: athena-ctas):
+   - Pre-compacted Parquet copies of DynamoDB tables for fast querying
+   - Same columns as the original DynamoDB table, same deduplication needed
+   - ALWAYS prefer compacted tables over raw DynamoDB tables when both exist
+
 When the schema specifies column descriptions (after --), use them to understand the data semantics.
 
 Here are example question-to-SQL translations using actual tables in this database:
@@ -61,7 +67,7 @@ Question: "how many items per brand"
 SQL:
 WITH latest AS (
   SELECT *, ROW_NUMBER() OVER (PARTITION BY itemid, sortkey ORDER BY _event_timestamp DESC) AS rn
-  FROM mlc_data_lake.items
+  FROM mlc_data_lake.items_compacted
   WHERE _event_type != 'REMOVE'
 )
 SELECT brandname, COUNT(DISTINCT itemid) AS item_count
@@ -69,7 +75,7 @@ FROM latest
 WHERE rn = 1 AND brandname IS NOT NULL AND brandname != ''
 GROUP BY brandname
 ORDER BY item_count DESC
-LIMIT 100
+
 
 Example 2 — Aggregation on numeric columns (asp_export columns are already double, no CAST needed):
 Question: "average margin percentage by marketplace"
@@ -79,7 +85,7 @@ FROM mlc_data_lake.asp_export
 WHERE margin_percentage IS NOT NULL
 GROUP BY marketplace
 ORDER BY avg_margin DESC
-LIMIT 100
+
 
 Example 3 — Counting rows in an S3-sourced table:
 Question: "how many order reports do we have"
@@ -98,7 +104,7 @@ SELECT brand_name, product_id, marketplace,
 FROM mlc_data_lake.asp_export
 WHERE margin_amount < 0
 ORDER BY margin_amount ASC
-LIMIT 100
+
 
 Example 5 — Important: never compare numeric (double/bigint) columns with empty string ''. Use IS NOT NULL for nulls. Only use CAST when the column type is string but holds numbers.
 Question: "top 10 products by ASP"

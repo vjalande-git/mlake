@@ -59,7 +59,9 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     // ===== Load config =====
     const configPath = path.join(__dirname, "../../tables.json");
-    const allSources: DataSource[] = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+    const allConfigs: any[] = JSON.parse(fs.readFileSync(configPath, "utf-8"));
+    // Only provision infrastructure for s3/dynamodb sources; other types (e.g. athena-ctas) are externally managed
+    const allSources: DataSource[] = allConfigs.filter((s: any) => s.type === "s3" || s.type === "dynamodb");
     const s3Sources = allSources.filter((s): s is S3Source => s.type === "s3");
     const dynamoSources = allSources.filter((s): s is DynamoDBSource => s.type === "dynamodb");
 
@@ -280,18 +282,21 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     // ===== Build source metadata for NLQ prompt enrichment =====
     // Column descriptions are read from bundled tables.json, not env vars (4KB limit).
-    const sourceMetadata = allSources.map((s) => {
-      const base: Record<string, any> = {
-        name: s.name,
-        type: s.type,
-      };
-      if (s.type === "s3") base.format = s.format;
-      if (s.type === "dynamodb") {
-        base.primaryKey = s.primaryKey;
-        if (s.sortKey) base.sortKey = s.sortKey;
-      }
-      return base;
-    });
+    const sourceMetadata = allConfigs
+      .filter((s: any) => !s.hidden)  // Exclude hidden tables from NLQ schema
+      .map((s: any) => {
+        const base: Record<string, any> = {
+          name: s.name,
+          type: s.type,
+        };
+        if (s.type === "s3") base.format = s.format;
+        if (s.type === "dynamodb" || s.type === "athena-ctas") {
+          if (s.primaryKey) base.primaryKey = s.primaryKey;
+          if (s.sortKey) base.sortKey = s.sortKey;
+          if (s.format) base.format = s.format;
+        }
+        return base;
+      });
 
     // ===== DynamoDB: Stream Processor + Initial Loader =====
     // Table prefix map: DynamoDB table name → S3 prefix
@@ -520,7 +525,7 @@ export class MlcDataLakeStack extends cdk.Stack {
           },
         },
       }),
-      timeout: cdk.Duration.seconds(60),
+      timeout: cdk.Duration.seconds(180),
       memorySize: 3008,
       environment: {
         GLUE_DATABASE,
@@ -689,6 +694,18 @@ export class MlcDataLakeStack extends cdk.Stack {
     const analyzeResource = api.root.addResource("analyze");
     analyzeResource.addMethod("POST", lambdaIntegration, authMethodOptions);
     analyzeResource.addCorsPreflight(corsOptions);
+
+    const visualizeResource = api.root.addResource("visualize");
+    visualizeResource.addMethod("POST", lambdaIntegration, authMethodOptions);
+    visualizeResource.addCorsPreflight(corsOptions);
+
+    const refineResource = api.root.addResource("refine");
+    refineResource.addMethod("POST", lambdaIntegration, authMethodOptions);
+    refineResource.addCorsPreflight(corsOptions);
+
+    const summarizeResource = api.root.addResource("summarize");
+    summarizeResource.addMethod("POST", lambdaIntegration, authMethodOptions);
+    summarizeResource.addCorsPreflight(corsOptions);
 
     const cacheResource = api.root.addResource("cache");
     const invalidateResource = cacheResource.addResource("invalidate");

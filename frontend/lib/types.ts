@@ -24,6 +24,8 @@ export interface QueryResponse {
   columns: string[];
   rows: Record<string, unknown>[];
   row_count: number;
+  truncated: boolean;
+  download_url: string | null;
   execution_time_ms: number;
   error: string | null;
 }
@@ -42,6 +44,65 @@ export interface HistoryResponse {
   queries: HistoryQuery[];
 }
 
+export interface AnalyzeRequest {
+  question: string;
+  sql: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+}
+
+export interface AnalyzeResponse {
+  insights: string;
+}
+
+export interface VisualizeRequest {
+  question: string;
+  sql: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+}
+
+export interface VisualizeResponse {
+  chart_type: "bar" | "line" | "pie" | "area" | "scatter" | "none";
+  title?: string;
+  x_axis?: string;
+  y_axis?: string[];
+  x_label?: string;
+  y_label?: string;
+  reason?: string;
+}
+
+export interface RefineRequest {
+  question: string;
+  sql?: string;
+  error?: string;
+}
+
+export interface RefineSuggestion {
+  question: string;
+  reason: string;
+}
+
+export interface RefineResponse {
+  diagnosis: string;
+  suggestions: RefineSuggestion[];
+}
+
+export interface SummarizeRequest {
+  question: string;
+  sql: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  total_rows: number;
+}
+
+export interface SummarizeResponse {
+  summary: string;
+}
+
 export interface CacheInvalidateResponse {
   status: string;
   message: string;
@@ -55,3 +116,18 @@ export interface HealthResponse {
 }
 
 export type StepStatus = "pending" | "active" | "done" | "error";
+
+export interface TimelineEntry {
+  id: string;
+  question: string;
+  sql?: string;
+  columns?: string[];
+  rows?: Record<string, unknown>[];
+  rowCount?: number;
+  truncated?: boolean;
+  downloadUrl?: string;
+  executionTimeMs?: number;
+  error?: string;
+  status: "generating" | "executing" | "done" | "error";
+  triggeredBy?: string; // id of parent entry if from insight click
+}

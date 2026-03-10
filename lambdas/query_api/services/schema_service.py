@@ -61,6 +61,15 @@ def _find_example_queries(table_name: str) -> list[str]:
     return []
 
 
+def _is_hidden(table_name: str) -> bool:
+    """Check if a table is marked as hidden in tables.json."""
+    for cfg in _get_tables_config():
+        normalized = cfg["name"].replace("-", "_")
+        if normalized == table_name or table_name in normalized or normalized in table_name:
+            return cfg.get("hidden", False)
+    return False
+
+
 def _find_metadata(table_name: str) -> Optional[dict]:
     """Match a Glue table name to its source metadata by name.
 
@@ -72,14 +81,33 @@ def _find_metadata(table_name: str) -> Optional[dict]:
         normalized = meta["name"].replace("-", "_")
         if normalized == table_name or table_name == normalized or \
            normalized in table_name or table_name in normalized:
-            # Merge columnDescriptions from tables.json if not in env var
-            if "columnDescriptions" not in meta:
-                for cfg in _get_tables_config():
-                    cfg_norm = cfg["name"].replace("-", "_")
-                    if cfg_norm == table_name or table_name in cfg_norm or cfg_norm in table_name:
+            # Merge columnDescriptions and key info from tables.json if not in env var
+            for cfg in _get_tables_config():
+                cfg_norm = cfg["name"].replace("-", "_")
+                if cfg_norm == table_name or table_name in cfg_norm or cfg_norm in table_name:
+                    if "columnDescriptions" not in meta:
                         meta["columnDescriptions"] = cfg.get("columnDescriptions", {})
-                        break
+                    if "primaryKey" not in meta and cfg.get("primaryKey"):
+                        meta["primaryKey"] = cfg["primaryKey"]
+                    if "sortKey" not in meta and cfg.get("sortKey"):
+                        meta["sortKey"] = cfg["sortKey"]
+                    break
             return meta
+
+    # Fallback: check tables.json directly for tables not in SOURCE_METADATA env var
+    for cfg in _get_tables_config():
+        cfg_norm = cfg["name"].replace("-", "_")
+        if cfg_norm == table_name or table_name in cfg_norm or cfg_norm in table_name:
+            if cfg.get("hidden"):
+                return None
+            return {
+                "name": cfg["name"],
+                "type": cfg.get("type"),
+                "format": cfg.get("format"),
+                "primaryKey": cfg.get("primaryKey"),
+                "sortKey": cfg.get("sortKey"),
+                "columnDescriptions": cfg.get("columnDescriptions", {}),
+            }
     return None
 
 
@@ -106,6 +134,9 @@ def get_database_tables(database: str, bypass_cache: bool = False) -> list[dict]
 
     for page in paginator.paginate(DatabaseName=database):
         for table in page.get("TableList", []):
+            if _is_hidden(table["Name"]):
+                logger.debug(f"Skipping hidden table: {table['Name']}")
+                continue
             meta = _find_metadata(table["Name"])
             col_descriptions = meta.get("columnDescriptions", {}) if meta else {}
 
