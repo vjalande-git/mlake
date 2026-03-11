@@ -217,14 +217,16 @@ export class MlcDataLakeStack extends cdk.Stack {
       logRetention: logs.RetentionDays.TWO_WEEKS,
     });
 
-    crawlerTriggerFn.addToRolePolicy(
-      new iam.PolicyStatement({
-        actions: ["glue:StartCrawler"],
-        resources: s3Sources.map(
-          (s) => `arn:aws:glue:${this.region}:${this.account}:crawler/${PROJECT}-${s.name}`
-        ),
-      })
-    );
+    if (s3Sources.length > 0) {
+      crawlerTriggerFn.addToRolePolicy(
+        new iam.PolicyStatement({
+          actions: ["glue:StartCrawler"],
+          resources: s3Sources.map(
+            (s) => `arn:aws:glue:${this.region}:${this.account}:crawler/${PROJECT}-${s.name}`
+          ),
+        })
+      );
+    }
 
     dataLakeBucket.addEventNotification(
       s3.EventType.OBJECT_CREATED,

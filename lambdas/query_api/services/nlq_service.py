@@ -28,7 +28,7 @@ Rules:
 - Use CAST only when a column is string type but holds numbers. Never CAST columns that are already double/bigint.
 - NEVER compare numeric columns (double, bigint) with empty string ''. Use IS NOT NULL for null checks on numeric columns.
 - For string columns, you may use both IS NOT NULL and != '' checks.
-- IMPORTANT: Always use the EXACT column names from the schema. Column names differ between tables (e.g., "brandname" in items vs "brand_name" in asp_export). Never guess column names.
+- IMPORTANT: Always use the EXACT column names from the schema. Column names may differ between tables. Never guess column names.
 - IMPORTANT: Use the EXACT enum values listed in column descriptions. For example, marketplace values use full names like AMAZON_UNITED_KINGDOM (not AMAZON_UK), AMAZON_GERMANY (not AMAZON_DE). Check column descriptions for valid values.
 - For ISO 8601 timestamp strings (e.g. "2026-01-06T10:39:36.816702Z"), use from_iso8601_timestamp() to parse them, NOT date_parse(). Example: from_iso8601_timestamp(created_at) or CAST(created_at AS timestamp). For date comparisons, use: from_iso8601_timestamp(col) > timestamp '2026-01-01 00:00:00'
 
@@ -71,43 +71,7 @@ GROUP BY brandname
 ORDER BY item_count DESC
 
 
-Example 2 — Aggregation on numeric columns (asp_export columns are already double, no CAST needed):
-Question: "average margin percentage by marketplace"
-SQL:
-SELECT marketplace, AVG(margin_percentage) AS avg_margin
-FROM mlc_data_lake.asp_export
-WHERE margin_percentage IS NOT NULL
-GROUP BY marketplace
-ORDER BY avg_margin DESC
-
-
-Example 3 — Counting rows in an S3-sourced table:
-Question: "how many order reports do we have"
-SQL:
-SELECT COUNT(*) AS total_orders
-FROM mlc_data_lake.order_reports
-
-Example 4 — Filtering numeric columns (no CAST needed when column is already double):
-Question: "which products have negative margins"
-SQL:
-SELECT brand_name, product_id, marketplace,
-       asp_amount AS asp,
-       total_cost_amount AS total_cost,
-       margin_amount AS margin,
-       margin_percentage AS margin_pct
-FROM mlc_data_lake.asp_export
-WHERE margin_amount < 0
-ORDER BY margin_amount ASC
-
-
-Example 5 — Important: never compare numeric (double/bigint) columns with empty string ''. Use IS NOT NULL for nulls. Only use CAST when the column type is string but holds numbers.
-Question: "top 10 products by ASP"
-SQL:
-SELECT brand_name, product_id, marketplace, asp_amount
-FROM mlc_data_lake.asp_export
-WHERE asp_amount IS NOT NULL
-ORDER BY asp_amount DESC
-LIMIT 10
+Example 2 — Important: never compare numeric (double/bigint) columns with empty string ''. Use IS NOT NULL for nulls. Only use CAST when the column type is string but holds numbers.
 """
 
 
