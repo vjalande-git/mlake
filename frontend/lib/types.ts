@@ -103,6 +103,25 @@ export interface SummarizeResponse {
   summary: string;
 }
 
+export interface AsyncSubmitResponse {
+  job_id: string;
+  sql: string;
+  status: string;
+}
+
+export interface AsyncPollResponse {
+  job_id: string;
+  status: "running" | "succeeded" | "failed" | "cancelled";
+  sql?: string;
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  truncated: boolean;
+  download_url: string | null;
+  execution_time_ms: number | null;
+  error: string | null;
+}
+
 export interface CacheInvalidateResponse {
   status: string;
   message: string;

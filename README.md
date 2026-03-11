@@ -56,23 +56,6 @@ flowchart LR
 3. **Query** — user types English, Claude generates SQL using the Glue schema + column descriptions from `tables.json`, Athena executes it
 4. **DynamoDB CDC** — stream processor captures INSERT/MODIFY/REMOVE events as JSONL, compaction merges them hourly into Parquet. Poison records are isolated via bisect-on-error and sent to an SQS dead-letter queue
 
-## Project Structure
-
-```
-tables.json                  # Data source definitions (single source of truth)
-lambdas/
-  query_api/                 # FastAPI: English → SQL → Athena → results
-  crawler_trigger/           # S3 event → start Glue Crawler
-  parquet_converter/         # raw/ CSV/JSON → Parquet
-  stream_processor/          # DynamoDB Streams → S3 JSONL
-  initial_loader/            # One-time DynamoDB full scan backfill
-  compaction/                # Hourly JSONL → Parquet merge
-  shared/                    # DynamoDB utils, retry decorator
-frontend/                    # Next.js (static export to S3 + CloudFront)
-infra/                       # CDK stack (single stack, all resources)
-tests/                       # Unit tests
-```
-
 ## Configuration
 
 ### tables.json
@@ -108,17 +91,6 @@ DynamoDB source:
 ```
 
 `columnDescriptions` are passed to Claude so it understands what each column means.
-
-### S3 Layout
-
-```
-s3://mlc-data-lake-{account}/
-  raw/                  # Upload here (auto-converts to Parquet, expires after 30d)
-  tables/               # Queryable by Athena
-    {name}/             # S3 sources: Parquet files
-    {name}/YYYY/MM/DD/  # DynamoDB CDC: hourly JSONL + compacted Parquet
-  athena-results/       # Query output (expires after 7d)
-```
 
 ## Development
 

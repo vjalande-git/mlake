@@ -74,7 +74,14 @@ export default function Home() {
     const t0 = performance.now();
 
     try {
-      const data = await apiRunQuery(trimmed);
+      const data = await apiRunQuery(trimmed, (sql) => {
+        // SQL generated — move to "executing" state while Athena runs
+        setTimeline((prev) =>
+          prev.map((e) =>
+            e.id === entryId ? { ...e, sql, status: "executing" } : e
+          )
+        );
+      });
       const elapsed = performance.now() - t0;
 
       setTimeline((prev) =>

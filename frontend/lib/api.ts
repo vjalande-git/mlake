@@ -12,10 +12,12 @@ import type {
   RefineResponse,
   SummarizeRequest,
   SummarizeResponse,
+  AsyncSubmitResponse,
+  AsyncPollResponse,
 } from "./types";
 
-const API_BASE =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+// /api routes go through CloudFront → Lambda Function URL (no 29s timeout)
+const API_BASE = "/api";
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
   try {
@@ -58,12 +60,60 @@ export async function fetchTables(): Promise<TablesResponse> {
   return request<TablesResponse>("/tables");
 }
 
-export async function runQuery(question: string): Promise<QueryResponse> {
-  return request<QueryResponse>("/query", {
+/**
+ * Submit query asynchronously: generate SQL + start Athena, then poll until done.
+ * Calls onSql as soon as the SQL is generated (before Athena completes).
+ */
+export async function runQuery(
+  question: string,
+  onSql?: (sql: string) => void
+): Promise<QueryResponse> {
+  // Step 1: Submit — gets SQL + starts Athena, returns immediately
+  const submit = await request<AsyncSubmitResponse>("/query/submit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question }),
   });
+
+  // Notify caller of the generated SQL immediately
+  if (onSql) onSql(submit.sql);
+
+  // Step 2: Poll until complete
+  const POLL_INTERVAL_MS = 1000;
+  const MAX_POLLS = 900; // 15 minutes max
+
+  for (let i = 0; i < MAX_POLLS; i++) {
+    await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
+
+    const poll = await request<AsyncPollResponse>(`/query/${submit.job_id}`);
+
+    if (poll.status === "running") continue;
+
+    // Done — convert to QueryResponse shape
+    return {
+      question,
+      sql: poll.sql || submit.sql,
+      columns: poll.columns || [],
+      rows: poll.rows || [],
+      row_count: poll.row_count || 0,
+      truncated: poll.truncated || false,
+      download_url: poll.download_url,
+      execution_time_ms: poll.execution_time_ms || 0,
+      error: poll.error,
+    };
+  }
+
+  return {
+    question,
+    sql: submit.sql,
+    columns: [],
+    rows: [],
+    row_count: 0,
+    truncated: false,
+    download_url: null,
+    execution_time_ms: 0,
+    error: "Query timed out after 15 minutes",
+  };
 }
 
 export async function fetchHistory(

@@ -539,7 +539,7 @@ export class MlcDataLakeStack extends cdk.Stack {
           },
         },
       }),
-      timeout: cdk.Duration.seconds(180),
+      timeout: cdk.Duration.minutes(15),
       memorySize: 3008,
       environment: {
         GLUE_DATABASE,
@@ -547,6 +547,7 @@ export class MlcDataLakeStack extends cdk.Stack {
         ATHENA_OUTPUT_LOCATION: `s3://${dataLakeBucket.bucketName}/athena-results/`,
         SOURCE_METADATA: JSON.stringify(sourceMetadata),
         SCHEMA_CACHE_TTL: "300",
+        CORS_ORIGINS: "http://localhost:3000",
       },
       logRetention: logs.RetentionDays.TWO_WEEKS,
     });
@@ -602,6 +603,11 @@ export class MlcDataLakeStack extends cdk.Stack {
     );
 
     dataLakeBucket.grantReadWrite(queryApiFn);
+
+    // ===== Lambda Function URL (bypasses API Gateway 29s timeout) =====
+    const queryApiFnUrl = queryApiFn.addFunctionUrl({
+      authType: lambda.FunctionUrlAuthType.NONE, // JWT validated in Lambda
+    });
 
     // ===== CloudWatch Alarms =====
     const queryApiErrors = queryApiFn.metricErrors({
@@ -738,6 +744,9 @@ export class MlcDataLakeStack extends cdk.Stack {
       signing: cloudfront.Signing.SIGV4_NO_OVERRIDE,
     });
 
+    // Lambda Function URL origin for /api/* (strip the domain from the URL)
+    const fnUrlDomain = cdk.Fn.select(2, cdk.Fn.split("/", queryApiFnUrl.url));
+
     const distribution = new cloudfront.Distribution(this, "FrontendCDN", {
       comment: `${PROJECT} frontend`,
       defaultRootObject: "index.html",
@@ -747,6 +756,17 @@ export class MlcDataLakeStack extends cdk.Stack {
         }),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+      },
+      additionalBehaviors: {
+        "/api/*": {
+          origin: new origins.HttpOrigin(fnUrlDomain, {
+            protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+          }),
+          viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
+          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
+        },
       },
       errorResponses: [
         {
@@ -764,11 +784,12 @@ export class MlcDataLakeStack extends cdk.Stack {
       ],
     });
 
-    // Set CORS_ORIGINS on Query API Lambda now that CloudFront distribution is defined
-    queryApiFn.addEnvironment(
-      "CORS_ORIGINS",
-      `https://${distribution.distributionDomainName},http://localhost:3000`
-    );
+    // CORS_ORIGINS: /api/* routes are same-origin via CloudFront so no CORS needed
+    // in production. Only localhost is needed for local development.
+    // (Moved to initial Lambda environment to avoid circular dependency with CloudFront.)
+
+    // Set Cognito User Pool ID for in-Lambda JWT validation (Function URL bypasses API GW authorizer)
+    queryApiFn.addEnvironment("COGNITO_USER_POOL_ID", userPool.userPoolId);
 
     // Deploy the Next.js static export to S3 + invalidate CloudFront cache
     const frontendOutDir = path.join(__dirname, "../../frontend/out");
@@ -854,6 +875,10 @@ export class MlcDataLakeStack extends cdk.Stack {
     new cdk.CfnOutput(this, "UploadParquetCommand", {
       value: `aws s3 cp my-file.parquet s3://${dataLakeBucket.bucketName}/tables/{table-name}/`,
       description: "Upload Parquet directly to tables/ for immediate crawling",
+    });
+    new cdk.CfnOutput(this, "QueryApiFunctionUrl", {
+      value: queryApiFnUrl.url,
+      description: "Lambda Function URL for Query API (no API GW timeout)",
     });
     new cdk.CfnOutput(this, "UserPoolId", {
       value: userPool.userPoolId,

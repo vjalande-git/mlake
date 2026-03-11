@@ -26,6 +26,59 @@ MAX_RETURN_ROWS = 1000
 PRESIGNED_URL_EXPIRY = 3600  # 1 hour
 
 
+def start_query(sql: str, database: str, workgroup: str, output_location: str) -> str:
+    """Start an Athena query and return the query execution ID."""
+    response = athena.start_query_execution(
+        QueryString=sql,
+        QueryExecutionContext={"Database": database},
+        WorkGroup=workgroup,
+        ResultConfiguration={"OutputLocation": output_location},
+    )
+    query_id = response["QueryExecutionId"]
+    logger.info(f"Started Athena query {query_id}: {sql[:200]}")
+    return query_id
+
+
+def get_query_status(query_id: str, sql: str = "") -> dict:
+    """Check query status and fetch results if complete.
+
+    Returns dict with 'status' key: 'running', 'succeeded', 'failed', 'cancelled'.
+    On success, includes columns, rows, row_count, etc.
+    """
+    execution = athena.get_query_execution(QueryExecutionId=query_id)
+    qe = execution["QueryExecution"]
+    state = qe["Status"]["State"]
+
+    if state in ("QUEUED", "RUNNING"):
+        return {"status": "running", "query_id": query_id}
+
+    stats = qe.get("Statistics", {})
+    exec_time = stats.get("TotalExecutionTimeInMillis")
+    output_uri = qe.get("ResultConfiguration", {}).get("OutputLocation")
+
+    if state == "SUCCEEDED":
+        result = _fetch_results(query_id, sql)
+        if exec_time is not None:
+            result["execution_time_ms"] = exec_time
+        if output_uri and result.get("truncated"):
+            try:
+                result["download_url"] = _generate_presigned_url(output_uri)
+            except Exception as e:
+                logger.warning(f"Failed to generate presigned URL: {e}")
+        result["status"] = "succeeded"
+        return result
+
+    # FAILED or CANCELLED
+    reason = qe["Status"].get("StateChangeReason", "Unknown error")
+    return {
+        "status": state.lower(),
+        "error": reason,
+        "query_id": query_id,
+        "sql": sql,
+        "execution_time_ms": exec_time,
+    }
+
+
 def execute_query(sql: str, database: str, workgroup: str, output_location: str) -> dict:
     """Execute an Athena query and return results.
 
