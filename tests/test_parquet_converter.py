@@ -1,5 +1,3 @@
-"""Tests for the Parquet converter Lambda."""
-
 import pytest
 
 import sys, os
@@ -27,7 +25,7 @@ class TestOptimizeTypes:
         df = pd.DataFrame({"price": ["9.99", "14.50", "7.25"], "name": ["a", "b", "c"]})
         result = _optimize_types(df)
         assert result["price"].dtype in ("float64", "Float64")
-        assert result["name"].dtype == object  # stays string
+        assert result["name"].dtype == object
 
     def test_keeps_mixed_columns_as_string(self):
         import pandas as pd
@@ -37,7 +35,6 @@ class TestOptimizeTypes:
 
     def test_tolerates_some_unparseable_values(self):
         import pandas as pd
-        # 95%+ are numeric, a few are '-' → should still convert
         values = ["1.0"] * 19 + ["-"]
         df = pd.DataFrame({"price": values})
         result = _optimize_types(df)
@@ -45,7 +42,6 @@ class TestOptimizeTypes:
 
     def test_rejects_mostly_unparseable(self):
         import pandas as pd
-        # Only 50% numeric → should NOT convert
         values = ["1.0"] * 5 + ["N/A"] * 5
         df = pd.DataFrame({"val": values})
         result = _optimize_types(df)

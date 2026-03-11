@@ -1,5 +1,3 @@
-"""Tests for the schema service."""
-
 import os
 import json
 import pytest

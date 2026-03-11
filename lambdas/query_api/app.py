@@ -1,15 +1,3 @@
-"""
-FastAPI application for the Data Lake Query API.
-
-Endpoints:
-- GET  /          - Web GUI
-- GET  /health    - Health check (shallow + deep)
-- GET  /tables    - List registered tables and their schemas
-- POST /query     - Natural language query -> SQL -> results
-- GET  /history   - Recent query history
-- POST /cache/invalidate - Force-refresh schema cache
-"""
-
 from __future__ import annotations
 
 import os
@@ -38,7 +26,6 @@ logger = logging.getLogger(__name__)
 
 app = FastAPI(title="MLC Data Lake", version="2.0.0", description="Natural Language Query API for your data lake")
 
-# CORS - allow all origins for the embedded GUI; tighten for production
 app.add_middleware(
     CORSMiddleware,
     allow_origins=os.environ.get("CORS_ORIGINS", "*").split(","),
@@ -52,12 +39,9 @@ DATABASE = os.environ.get("GLUE_DATABASE", "mlc_data_lake")
 WORKGROUP = os.environ.get("ATHENA_WORKGROUP", "mlc-data-lake")
 OUTPUT_LOCATION = os.environ.get("ATHENA_OUTPUT_LOCATION", "s3://mlc-data-lake/athena-results/")
 
-# In-memory query history (last 50 queries, per Lambda instance)
 MAX_HISTORY = 50
 _query_history: deque[dict] = deque(maxlen=MAX_HISTORY)
 
-
-# --- Models ---
 
 class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=MAX_QUESTION_LENGTH)
@@ -114,8 +98,6 @@ class HealthResponse(BaseModel):
     workgroup: str
 
 
-# --- Error handler ---
-
 @app.exception_handler(Exception)
 async def global_exception_handler(request: Request, exc: Exception):
     logger.error(f"Unhandled error on {request.method} {request.url.path}: {exc}", exc_info=True)
@@ -125,17 +107,13 @@ async def global_exception_handler(request: Request, exc: Exception):
     )
 
 
-# --- Endpoints ---
-
 @app.get("/")
 def root():
-    """Serve the GUI."""
     return FileResponse(STATIC_DIR / "index.html")
 
 
 @app.get("/health", response_model=HealthResponse)
 def health():
-    """Shallow health check - returns config info without hitting external services."""
     return HealthResponse(
         status="ok",
         version=app.version,
@@ -146,7 +124,6 @@ def health():
 
 @app.get("/health/deep")
 def health_deep():
-    """Deep health check - verifies Glue catalog connectivity."""
     checks = {}
     try:
         tables = get_database_tables(DATABASE, bypass_cache=True)
@@ -160,14 +137,12 @@ def health_deep():
 
 @app.get("/tables")
 def list_tables():
-    """List all tables in the data lake with their schemas."""
     tables = get_database_tables(DATABASE)
     return {"database": DATABASE, "table_count": len(tables), "tables": tables}
 
 
 @app.post("/query", response_model=QueryResponse)
 def query(request: QueryRequest):
-    """Convert natural language to SQL, execute, and return results."""
     start_time = time.time()
 
     schema = get_schema_description(DATABASE)
@@ -200,7 +175,6 @@ def query(request: QueryRequest):
         error=result.get("error"),
     )
 
-    # Record in history
     _query_history.appendleft({
         "question": request.question,
         "sql": sql,
@@ -218,7 +192,6 @@ def query(request: QueryRequest):
 
 @app.post("/analyze")
 def analyze(request: AnalyzeRequest):
-    """Analyze query results and return business insights."""
     if not request.rows:
         raise HTTPException(status_code=400, detail="No data to analyze")
 
@@ -238,7 +211,6 @@ def analyze(request: AnalyzeRequest):
 
 @app.post("/visualize")
 def visualize(request: VisualizeRequest):
-    """Recommend a chart type and configuration for query results."""
     if not request.rows:
         return {"chart_type": "none", "reason": "No data to visualize"}
 
@@ -258,7 +230,6 @@ def visualize(request: VisualizeRequest):
 
 @app.post("/refine")
 def refine(request: RefineRequest):
-    """Suggest alternative queries when the original fails or returns empty."""
     schema = get_schema_description(DATABASE)
     try:
         result = suggest_refinements(
@@ -275,7 +246,6 @@ def refine(request: RefineRequest):
 
 @app.post("/summarize")
 def summarize(request: SummarizeRequest):
-    """Generate an executive summary for large result sets."""
     if not request.rows:
         raise HTTPException(status_code=400, detail="No data to summarize")
 
@@ -296,37 +266,39 @@ def summarize(request: SummarizeRequest):
 
 @app.get("/history")
 def query_history(limit: int = 20):
-    """Return recent query history (in-memory, per Lambda instance)."""
     entries = list(_query_history)[:limit]
     return {"count": len(entries), "queries": entries}
 
 
 @app.post("/cache/invalidate")
 def invalidate_schema_cache():
-    """Force-refresh the schema cache (useful after adding new data)."""
     invalidate_cache()
     return {"status": "ok", "message": "Schema cache invalidated"}
 
 
-# ===== /api/* routes — served via Lambda Function URL (no API GW 29s timeout) =====
-# JWT is validated in middleware instead of API Gateway Cognito authorizer.
-
-from fastapi import APIRouter, Depends
-from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+from fastapi import APIRouter, Depends, Header
 
 api_router = APIRouter(prefix="/api")
-_bearer_scheme = HTTPBearer()
+
+ORIGIN_VERIFY_SECRET = os.environ.get("ORIGIN_VERIFY_SECRET", "")
 
 
-def _require_auth(credentials: HTTPAuthorizationCredentials = Depends(_bearer_scheme)) -> dict:
-    """Validate JWT from Authorization header. Raises 401 on failure."""
+def _verify_origin(x_origin_verify: str = Header(None)) -> None:
+    """Reject requests that didn't come through CloudFront."""
+    if ORIGIN_VERIFY_SECRET and x_origin_verify != ORIGIN_VERIFY_SECRET:
+        raise HTTPException(status_code=403, detail="Direct access not allowed")
+
+
+def _require_auth(
+    authorization: str = Header(None),
+    _origin: None = Depends(_verify_origin),
+) -> dict:
+    """Validate Cognito JWT from Authorization header."""
     try:
-        return validate_token(f"Bearer {credentials.credentials}")
+        return validate_token(authorization)
     except ValueError as e:
         raise HTTPException(status_code=401, detail=str(e))
 
-
-# --- Async query: submit + poll ---
 
 class AsyncSubmitResponse(BaseModel):
     job_id: str
@@ -336,7 +308,7 @@ class AsyncSubmitResponse(BaseModel):
 
 class AsyncPollResponse(BaseModel):
     job_id: str
-    status: str  # running | succeeded | failed | cancelled
+    status: str
     sql: Optional[str] = None
     columns: list = []
     rows: list = []
@@ -349,7 +321,6 @@ class AsyncPollResponse(BaseModel):
 
 @api_router.post("/query/submit", response_model=AsyncSubmitResponse)
 def async_query_submit(request: QueryRequest, _user: dict = Depends(_require_auth)):
-    """Generate SQL and start Athena execution. Returns job_id immediately."""
     schema = get_schema_description(DATABASE)
     if not schema or "No tables found" in schema:
         raise HTTPException(status_code=404, detail="No tables registered in the data lake yet.")
@@ -375,7 +346,6 @@ def async_query_submit(request: QueryRequest, _user: dict = Depends(_require_aut
 
 @api_router.get("/query/{job_id}", response_model=AsyncPollResponse)
 def async_query_poll(job_id: str, _user: dict = Depends(_require_auth)):
-    """Poll for async query results by Athena query execution ID."""
     try:
         result = get_query_status(job_id)
     except Exception as e:
@@ -395,8 +365,6 @@ def async_query_poll(job_id: str, _user: dict = Depends(_require_auth)):
         error=result.get("error"),
     )
 
-
-# Mirror existing endpoints on /api/* with JWT auth
 
 @api_router.get("/tables")
 def api_list_tables(_user: dict = Depends(_require_auth)):
@@ -439,7 +407,7 @@ def api_invalidate_cache(_user: dict = Depends(_require_auth)):
 
 
 @api_router.get("/health")
-def api_health():
+def api_health(_origin: None = Depends(_verify_origin)):
     return health()
 
 

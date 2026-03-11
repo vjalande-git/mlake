@@ -1,7 +1,3 @@
-"""
-Retry utility with exponential backoff for AWS API calls.
-"""
-
 import time
 import logging
 from functools import wraps
@@ -18,7 +14,6 @@ RETRYABLE_EXCEPTIONS = (
 
 
 def retry_with_backoff(max_retries: int = 3, base_delay: float = 1.0, max_delay: float = 30.0):
-    """Decorator that retries AWS API calls with exponential backoff on transient errors."""
 
     def decorator(func):
         @wraps(func)
@@ -49,7 +44,7 @@ def retry_with_backoff(max_retries: int = 3, base_delay: float = 1.0, max_delay:
                     last_exception = e
                     time.sleep(delay)
 
-            raise last_exception  # Should not reach here, but safety net
+            raise last_exception
 
         return wrapper
 

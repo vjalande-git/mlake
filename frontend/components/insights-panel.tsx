@@ -17,7 +17,6 @@ interface ParsedBlock {
   content: string;
 }
 
-/** Headings that indicate follow-up questions */
 const FOLLOWUP_PATTERN = /follow.?up|dig deeper|next question|suggested quer|explore further|deep dive/i;
 
 function parseInsights(text: string): { blocks: ParsedBlock[]; queries: string[] } {
@@ -30,7 +29,6 @@ function parseInsights(text: string): { blocks: ParsedBlock[]; queries: string[]
     const trimmed = line.trim();
     if (!trimmed) continue;
 
-    // Heading: **Title** or ### Title
     if ((trimmed.startsWith("**") && trimmed.endsWith("**")) || trimmed.startsWith("### ")) {
       const title = trimmed.replace(/\*\*/g, "").replace(/^###\s*/, "");
       inFollowUp = FOLLOWUP_PATTERN.test(title);
@@ -42,7 +40,6 @@ function parseInsights(text: string): { blocks: ParsedBlock[]; queries: string[]
         .replace(/\*\*/g, "");
 
       if (inFollowUp) {
-        // Strip surrounding quotes of all kinds
         const cleaned = content.replace(/^["'"\u201C\u2018]|["'"\u201D\u2019]$/g, "");
         blocks.push({ type: "query", content: cleaned });
         queries.push(cleaned);
@@ -50,8 +47,6 @@ function parseInsights(text: string): { blocks: ParsedBlock[]; queries: string[]
         blocks.push({ type: "bullet", content });
       }
     } else {
-      // If we're in follow-up section and it's just plain text (not a bullet),
-      // it might be a query without a bullet prefix
       if (inFollowUp && !trimmed.startsWith("*") && trimmed.length > 10 && trimmed.length < 200) {
         const cleaned = trimmed.replace(/^["'"\u201C\u2018]|["'"\u201D\u2019]$/g, "").replace(/\*\*/g, "");
         blocks.push({ type: "query", content: cleaned });
@@ -195,7 +190,6 @@ export function InsightsPanel({
         })}
       </div>
 
-      {/* Fallback: if no queries were detected in the text, show a generic dive-deeper prompt */}
       {queries.length === 0 && onSelectQuery && (
         <div className="mt-4 border-t border-blue-1 pt-3">
           <p className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-dimmer">Dig deeper</p>

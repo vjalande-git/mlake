@@ -45,7 +45,6 @@ export default function Home() {
       .catch(() => {});
   }, [user]);
 
-  // Scroll to bottom when timeline grows
   useEffect(() => {
     if (timeline.length > 0) {
       setTimeout(() => {
@@ -60,7 +59,6 @@ export default function Home() {
 
     const entryId = newEntryId();
 
-    // Add a new timeline entry in "generating" state
     const newEntry: TimelineEntry = {
       id: entryId,
       question: trimmed,
@@ -75,7 +73,6 @@ export default function Home() {
 
     try {
       const data = await apiRunQuery(trimmed, (sql) => {
-        // SQL generated — move to "executing" state while Athena runs
         setTimeline((prev) =>
           prev.map((e) =>
             e.id === entryId ? { ...e, sql, status: "executing" } : e
@@ -310,7 +307,6 @@ export default function Home() {
 
   return (
     <div className="relative min-h-screen">
-      {/* Lake background */}
       <div
         className="fixed inset-0 bg-cover bg-center bg-no-repeat"
         style={{ backgroundImage: "url('/lake-bg.jpg')" }}
@@ -341,7 +337,6 @@ export default function Home() {
         <SuggestedQueries onSelect={handleSelectSuggestion} />
       )}
 
-      {/* Timeline */}
       {hasQueried && (
         <div className="mt-6 space-y-6">
           {timeline.map((entry, i) => (

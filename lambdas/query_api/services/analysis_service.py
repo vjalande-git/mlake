@@ -1,9 +1,3 @@
-"""
-Data analysis service.
-
-Takes query results and generates business insights using Claude via Bedrock.
-"""
-
 import os
 import json
 import logging
@@ -48,9 +42,6 @@ def analyze_results(
     rows: list[dict],
     row_count: int,
 ) -> str:
-    """Analyze query results and return business insights as markdown."""
-
-    # Truncate rows for the LLM context
     analysis_rows = rows[:MAX_ROWS_FOR_ANALYSIS]
 
     user_message = f"""Question: {question}

@@ -1,11 +1,8 @@
-"""Tests for the FastAPI app endpoints."""
-
 import os
 import pytest
 from unittest.mock import patch, MagicMock
 from fastapi.testclient import TestClient
 
-# Must set env vars before importing app
 os.environ["GLUE_DATABASE"] = "test_db"
 os.environ["ATHENA_WORKGROUP"] = "test-wg"
 os.environ["ATHENA_OUTPUT_LOCATION"] = "s3://test/results/"

@@ -148,5 +148,5 @@ export interface TimelineEntry {
   executionTimeMs?: number;
   error?: string;
   status: "generating" | "executing" | "done" | "error";
-  triggeredBy?: string; // id of parent entry if from insight click
+  triggeredBy?: string;
 }

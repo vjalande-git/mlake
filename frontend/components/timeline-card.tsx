@@ -77,13 +77,11 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
       className="relative"
       style={{ animation: "fadeIn 0.3s ease" }}
     >
-      {/* Timeline connector line */}
       {!isLatest && (
         <div className="absolute left-6 top-full z-0 h-6 w-px bg-gradient-to-b from-blue-3 to-transparent" />
       )}
 
       <div className="rounded-2xl border border-border bg-card shadow-sm transition-shadow hover:shadow-md">
-        {/* Question header */}
         <div className="flex items-start gap-3 border-b border-border px-5 py-4">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gradient-to-br from-blue-7 to-sea-8">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -107,7 +105,6 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
         </div>
 
         <div className="space-y-4 px-5 py-4">
-          {/* Loading state */}
           {isLoading && (
             <div className="flex items-center gap-3">
               <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-blue-2 border-t-blue-7" />
@@ -117,10 +114,8 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
             </div>
           )}
 
-          {/* SQL */}
           {entry.sql && <SqlBlock sql={entry.sql} />}
 
-          {/* Error */}
           {hasError && entry.error && (
             <div className="flex items-start gap-2 rounded-lg border border-error-border bg-error-bg px-4 py-3 text-[13px] text-error">
               <svg className="mt-0.5 shrink-0" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -132,7 +127,6 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
             </div>
           )}
 
-          {/* Results */}
           {hasResults && entry.columns && entry.rows && (
             <>
               <div className="flex items-center gap-2">
@@ -144,7 +138,6 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
                 </span>
               </div>
 
-              {/* Smart Summary for truncated/large results */}
               {entry.truncated && entry.rows.length > 0 && (
                 <SummaryPanel
                   question={entry.question}
@@ -164,7 +157,6 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
                 downloadUrl={entry.downloadUrl}
               />
 
-              {/* Visualization */}
               {entry.rows.length > 1 && (
                 <ChartPanel
                   question={entry.question}
@@ -175,7 +167,6 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
                 />
               )}
 
-              {/* AI Insights */}
               {entry.rows.length > 0 && (
                 <InsightsPanel
                   question={entry.question}
@@ -189,7 +180,6 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
             </>
           )}
 
-          {/* Empty results — show refinement suggestions */}
           {hasResults && entry.rows && entry.rows.length === 0 && (
             <RefinementPanel
               question={entry.question}
@@ -199,7 +189,6 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
             />
           )}
 
-          {/* Error — show refinement suggestions */}
           {hasError && entry.error && (
             <RefinementPanel
               question={entry.question}

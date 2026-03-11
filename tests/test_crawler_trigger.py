@@ -1,5 +1,3 @@
-"""Tests for the crawler trigger Lambda."""
-
 import os
 import json
 import pytest

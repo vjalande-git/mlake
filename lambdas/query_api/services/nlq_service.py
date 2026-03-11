@@ -1,9 +1,3 @@
-"""
-Natural Language Query service.
-
-Converts English questions into Athena SQL using Claude via AWS Bedrock.
-"""
-
 import os
 import re
 import json
@@ -118,17 +112,10 @@ LIMIT 10
 
 
 class SQLValidationError(ValueError):
-    """Raised when generated SQL fails safety validation."""
     pass
 
 
 def text_to_sql(question: str, schema_description: str, database: str) -> str:
-    """Convert a natural language question to Athena SQL.
-
-    Raises:
-        SQLValidationError: If the generated SQL is unsafe or malformed.
-        ValueError: If the question is invalid.
-    """
     if not question or not question.strip():
         raise ValueError("Question cannot be empty")
 
@@ -161,7 +148,6 @@ Question: {question}""",
     result = json.loads(response["body"].read())
     sql = result["content"][0]["text"].strip()
 
-    # Strip markdown code fences if the model added them despite instructions
     sql = _strip_code_fences(sql)
 
     _validate_sql(sql)
@@ -170,10 +156,8 @@ Question: {question}""",
 
 
 def _strip_code_fences(sql: str) -> str:
-    """Remove markdown code fences from SQL output."""
     if sql.startswith("```"):
         lines = sql.split("\n")
-        # Remove first line (```sql or ```) and last line if it's ```)
         start = 1
         end = len(lines) - 1 if lines[-1].strip() == "```" else len(lines)
         sql = "\n".join(lines[start:end]).strip()
@@ -181,23 +165,12 @@ def _strip_code_fences(sql: str) -> str:
 
 
 def _validate_sql(sql: str):
-    """Robust SQL safety validation - reject anything that modifies data.
-
-    Uses a multi-layer approach:
-    1. Strip comments and string literals to prevent bypass
-    2. Check for forbidden keywords in the sanitized SQL
-    3. Verify the statement starts with SELECT or WITH
-    """
     if not sql:
         raise SQLValidationError("Empty SQL generated")
 
-    # Strip SQL comments and string literals to prevent bypass via:
-    #   SELECT * /* DROP TABLE */ FROM ...
-    #   SELECT '-- DROP TABLE' FROM ...
     sanitized = _strip_sql_comments_and_strings(sql)
     sanitized_upper = sanitized.upper()
 
-    # Check for forbidden DDL/DML keywords as whole words (not substrings)
     forbidden_patterns = [
         r'\bINSERT\b',
         r'\bUPDATE\b',
@@ -219,40 +192,29 @@ def _validate_sql(sql: str):
             keyword = pattern.replace(r'\b', '').replace(r'\s', '').strip()
             raise SQLValidationError(f"Generated SQL contains forbidden keyword: {keyword}")
 
-    # Must start with SELECT or WITH (CTE)
     sql_upper = sanitized_upper.strip()
     if not sql_upper.startswith("SELECT") and not sql_upper.startswith("WITH"):
         raise SQLValidationError("Generated SQL must start with SELECT or WITH")
 
-    # Check for multiple statements (semicolons outside of strings)
     if ";" in sanitized.rstrip(";").rstrip():
         raise SQLValidationError("Generated SQL must not contain multiple statements")
 
 
 def _strip_sql_comments_and_strings(sql: str) -> str:
-    """Remove SQL comments and string literals to safely inspect keywords.
-
-    Replaces:
-    - Single-line comments (-- ...) with empty string
-    - Block comments (/* ... */) with empty string
-    - String literals ('...') with empty string
-    """
     result = []
     i = 0
     length = len(sql)
 
     while i < length:
-        # Single-line comment
         if sql[i:i + 2] == "--":
             while i < length and sql[i] != "\n":
                 i += 1
-        # Block comment
         elif sql[i:i + 2] == "/*":
             i += 2
             while i < length - 1 and sql[i:i + 2] != "*/":
                 i += 1
-            i += 2  # skip */
-        # String literal
+            i += 2
+
         elif sql[i] == "'":
             i += 1
             while i < length:
@@ -260,7 +222,7 @@ def _strip_sql_comments_and_strings(sql: str) -> str:
                     i += 1
                     break
                 if sql[i] == "'" and i + 1 < length and sql[i + 1] == "'":
-                    i += 2  # skip escaped quote
+                    i += 2
                     continue
                 i += 1
         else:

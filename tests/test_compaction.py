@@ -1,5 +1,3 @@
-"""Tests for the compaction Lambda helper functions."""
-
 import sys
 import os
 import importlib
@@ -10,7 +8,6 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "lambdas", "com
 os.environ["DATA_LAKE_BUCKET"] = "test-bucket"
 os.environ["SOURCE_METADATA"] = "[]"
 
-# Import as a unique module name to avoid clashing with other handler.py files
 import importlib.util
 _spec = importlib.util.spec_from_file_location(
     "compaction_handler",
@@ -64,7 +61,6 @@ class TestListJsonlFiles:
 class TestDeleteKeys:
     @patch("compaction_handler.s3")
     def test_deletes_in_batches(self, mock_s3):
-        # 2500 keys → 3 batches (1000 + 1000 + 500)
         keys = [f"key-{i}.jsonl" for i in range(2500)]
         mock_s3.delete_objects.side_effect = [
             {"Deleted": [{"Key": k} for k in keys[:1000]], "Errors": []},

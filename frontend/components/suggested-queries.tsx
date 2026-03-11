@@ -24,7 +24,6 @@ export function SuggestedQueries({ onSelect }: SuggestedQueriesProps) {
             all.push({ query: q, table: table.name });
           }
         }
-        // Pick up to 6, spread across tables
         const picked: Suggestion[] = [];
         const tables = [...new Set(all.map((s) => s.table))];
         let round = 0;

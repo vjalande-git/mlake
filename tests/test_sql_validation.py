@@ -1,12 +1,8 @@
-"""Tests for SQL validation in the NLQ service."""
-
 import pytest
 from services.nlq_service import _validate_sql, _strip_sql_comments_and_strings, SQLValidationError
 
 
 class TestSQLValidation:
-    """Tests for _validate_sql."""
-
     def test_valid_select(self):
         _validate_sql("SELECT * FROM my_table LIMIT 10")
 
@@ -68,8 +64,6 @@ class TestSQLValidation:
             _validate_sql("SELECT 1; SELECT 2")
 
     def test_reject_drop_in_comment_bypass(self):
-        """Ensure DROP hidden in a comment is stripped and the remaining SQL is validated."""
-        # The comment is stripped, remaining SQL is "SELECT 1  FROM t"
         _validate_sql("SELECT 1 /* DROP TABLE t */ FROM t")
 
     def test_reject_drop_after_comment(self):
@@ -80,13 +74,10 @@ class TestSQLValidation:
         _validate_sql("SELECT * FROM t;")
 
     def test_reject_injection_via_string_literal(self):
-        """Keywords inside string literals should be stripped, not cause false positives."""
         _validate_sql("SELECT * FROM t WHERE name = 'DROP TABLE'")
 
 
 class TestStripCommentsAndStrings:
-    """Tests for _strip_sql_comments_and_strings."""
-
     def test_strip_single_line_comment(self):
         result = _strip_sql_comments_and_strings("SELECT 1 -- this is a comment\nFROM t")
         assert "comment" not in result
@@ -103,9 +94,9 @@ class TestStripCommentsAndStrings:
 
     def test_handle_escaped_quotes(self):
         result = _strip_sql_comments_and_strings("SELECT * FROM t WHERE x = 'it''s fine'")
-        assert "it" not in result  # String content stripped
+        assert "it" not in result
 
     def test_preserve_structure(self):
         sql = "SELECT col1, col2 FROM my_table WHERE id > 5"
         result = _strip_sql_comments_and_strings(sql)
-        assert result == sql  # No comments or strings, should be unchanged
+        assert result == sql

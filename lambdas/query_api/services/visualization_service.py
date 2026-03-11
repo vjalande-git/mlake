@@ -1,10 +1,3 @@
-"""
-Visualization recommendation service.
-
-Asks Claude to recommend the best chart type and configuration
-based on the query, SQL, and result data.
-"""
-
 import os
 import json
 import logging
@@ -56,8 +49,6 @@ def recommend_visualization(
     rows: list[dict],
     row_count: int,
 ) -> dict:
-    """Recommend a chart type and configuration for the given query results."""
-
     if not rows or len(rows) < 2:
         return {"chart_type": "none", "reason": "Not enough data points to visualize"}
 
@@ -91,7 +82,6 @@ Sample data:
     result = json.loads(response["body"].read())
     text = result["content"][0]["text"].strip()
 
-    # Strip code fences if present
     if text.startswith("```"):
         lines = text.split("\n")
         start = 1
@@ -104,7 +94,6 @@ Sample data:
         logger.warning(f"Failed to parse visualization JSON: {text[:200]}")
         return {"chart_type": "none", "reason": "Could not determine suitable visualization"}
 
-    # Validate that referenced columns actually exist
     if config.get("x_axis") and config["x_axis"] not in columns:
         return {"chart_type": "none", "reason": "Recommended x_axis column not found in results"}
 

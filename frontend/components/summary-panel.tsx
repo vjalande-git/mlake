@@ -37,7 +37,6 @@ export function SummaryPanel({ question, sql, columns, rows, rowCount, totalRows
     }
   }, [question, sql, columns, rows, rowCount, totalRows]);
 
-  // Auto-fetch summary for large/truncated results
   useEffect(() => {
     if (!summary && !loading && !error) {
       handleSummarize();
@@ -56,12 +55,11 @@ export function SummaryPanel({ question, sql, columns, rows, rowCount, totalRows
   }
 
   if (error) {
-    return null; // Silently fail — summary is a nice-to-have
+    return null;
   }
 
   if (!summary) return null;
 
-  // Parse bold markers in the summary
   const renderText = (text: string) => {
     const parts = text.split(/(\*\*[^*]+\*\*)/g);
     return parts.map((part, i) => {

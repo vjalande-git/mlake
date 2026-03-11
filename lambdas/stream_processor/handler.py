@@ -1,13 +1,3 @@
-"""
-DynamoDB Streams -> S3 real-time sync processor.
-
-Receives DynamoDB Stream events, deserializes the items,
-and writes them as JSON Lines to S3, partitioned by date.
-
-Each record contains the full item image (INSERT/MODIFY) or
-a tombstone marker (REMOVE) for downstream query engines.
-"""
-
 import os
 import time
 import logging
@@ -32,22 +22,13 @@ def _get_prefix_map() -> dict:
 
 
 def _extract_records(event: dict) -> list[dict]:
-    """Extract DynamoDB stream records from direct or EventBridge envelope.
-
-    Direct DynamoDB stream events have event["Records"].
-    EventBridge events (from cross-account Pipes) have event["detail"]["records"].
-    """
-    # Direct DynamoDB stream event
     if "Records" in event:
         return event["Records"]
 
-    # EventBridge envelope from cross-account Pipe
     if "detail" in event:
         detail = event["detail"]
-        # Pipes can send a batch of records in detail.records
         if isinstance(detail, dict) and "records" in detail:
             return detail["records"]
-        # Pipes can also send a single record as the detail
         if isinstance(detail, dict) and "dynamodb" in detail:
             return [detail]
 
@@ -55,7 +36,6 @@ def _extract_records(event: dict) -> list[dict]:
 
 
 def handler(event, context):
-    """Process DynamoDB Stream records and write to S3."""
     prefix_map = _get_prefix_map()
     records_by_table: dict[str, list[dict]] = {}
 
@@ -64,7 +44,7 @@ def handler(event, context):
     for record in records:
         event_source_arn = record.get("eventSourceARN", "")
         table_name = event_source_arn.split("/")[1] if "/" in event_source_arn else "unknown"
-        event_name = record["eventName"]  # INSERT, MODIFY, REMOVE
+        event_name = record["eventName"]
 
         item = {}
         if event_name in ("INSERT", "MODIFY"):
@@ -89,8 +69,6 @@ def handler(event, context):
     for table_name, items in records_by_table.items():
         prefix = prefix_map.get(table_name, table_name)
 
-        # Use the event timestamp from the first record for partitioning,
-        # so replayed/delayed events land in the correct time partition
         first_ts = items[0].get("_event_timestamp") if items else None
         if isinstance(first_ts, (int, float)) and first_ts > 0:
             partition_dt = datetime.fromtimestamp(first_ts, tz=timezone.utc)

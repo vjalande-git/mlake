@@ -1,10 +1,3 @@
-"""
-Athena query execution service.
-
-Executes SQL queries against Athena, polls for completion
-with exponential backoff, and returns results as a list of dicts.
-"""
-
 from __future__ import annotations
 
 import time
@@ -23,11 +16,10 @@ MAX_POLL_SECONDS = 120
 INITIAL_POLL_INTERVAL = 0.5
 MAX_POLL_INTERVAL = 5.0
 MAX_RETURN_ROWS = 1000
-PRESIGNED_URL_EXPIRY = 3600  # 1 hour
+PRESIGNED_URL_EXPIRY = 3600
 
 
 def start_query(sql: str, database: str, workgroup: str, output_location: str) -> str:
-    """Start an Athena query and return the query execution ID."""
     response = athena.start_query_execution(
         QueryString=sql,
         QueryExecutionContext={"Database": database},
@@ -40,11 +32,6 @@ def start_query(sql: str, database: str, workgroup: str, output_location: str) -
 
 
 def get_query_status(query_id: str, sql: str = "") -> dict:
-    """Check query status and fetch results if complete.
-
-    Returns dict with 'status' key: 'running', 'succeeded', 'failed', 'cancelled'.
-    On success, includes columns, rows, row_count, etc.
-    """
     execution = athena.get_query_execution(QueryExecutionId=query_id)
     qe = execution["QueryExecution"]
     state = qe["Status"]["State"]
@@ -68,7 +55,6 @@ def get_query_status(query_id: str, sql: str = "") -> dict:
         result["status"] = "succeeded"
         return result
 
-    # FAILED or CANCELLED
     reason = qe["Status"].get("StateChangeReason", "Unknown error")
     return {
         "status": state.lower(),
@@ -80,11 +66,6 @@ def get_query_status(query_id: str, sql: str = "") -> dict:
 
 
 def execute_query(sql: str, database: str, workgroup: str, output_location: str) -> dict:
-    """Execute an Athena query and return results.
-
-    Returns a dict with columns, rows, row_count, query_id, sql on success,
-    or error, state, query_id, sql on failure.
-    """
     try:
         response = athena.start_query_execution(
             QueryString=sql,
@@ -119,8 +100,6 @@ def execute_query(sql: str, database: str, workgroup: str, output_location: str)
     if execution_time_ms is not None:
         result["execution_time_ms"] = execution_time_ms
 
-    # Only generate presigned URL when results are truncated (>1000 rows).
-    # Small results can be exported client-side from AG Grid.
     if output_uri and result.get("truncated"):
         try:
             download_url = _generate_presigned_url(output_uri)
@@ -132,10 +111,6 @@ def execute_query(sql: str, database: str, workgroup: str, output_location: str)
 
 
 def _wait_for_completion(query_id: str) -> Tuple[str, Optional[int], Optional[str]]:
-    """Poll for query completion with exponential backoff.
-
-    Returns (state, execution_time_ms, output_location).
-    """
     elapsed = 0.0
     poll_interval = INITIAL_POLL_INTERVAL
 
@@ -164,7 +139,6 @@ def _wait_for_completion(query_id: str) -> Tuple[str, Optional[int], Optional[st
 
 
 def _generate_presigned_url(s3_uri: str) -> str:
-    """Generate a presigned URL from an S3 URI (s3://bucket/key)."""
     parsed = urlparse(s3_uri)
     bucket = parsed.netloc
     key = parsed.path.lstrip("/")
@@ -176,7 +150,6 @@ def _generate_presigned_url(s3_uri: str) -> str:
 
 
 def _fetch_results(query_id: str, sql: str) -> dict:
-    """Fetch paginated results from Athena."""
     results = athena.get_query_results(QueryExecutionId=query_id)
     rows = results["ResultSet"]["Rows"]
 
@@ -186,14 +159,12 @@ def _fetch_results(query_id: str, sql: str) -> dict:
     columns = [col["VarCharValue"] for col in rows[0]["Data"]]
     data_rows = _parse_rows(rows[1:], columns)
 
-    # Paginate only until we have enough rows — don't scan all pages
     while results.get("NextToken") and len(data_rows) < MAX_RETURN_ROWS:
         results = athena.get_query_results(
             QueryExecutionId=query_id, NextToken=results["NextToken"]
         )
         data_rows.extend(_parse_rows(results["ResultSet"]["Rows"], columns))
 
-    # If there are still more pages, results are truncated
     truncated = len(data_rows) > MAX_RETURN_ROWS or bool(results.get("NextToken"))
     if len(data_rows) > MAX_RETURN_ROWS:
         data_rows = data_rows[:MAX_RETURN_ROWS]
@@ -209,7 +180,6 @@ def _fetch_results(query_id: str, sql: str) -> dict:
 
 
 def _parse_rows(rows: list, columns: list[str]) -> list[dict]:
-    """Parse Athena result rows into list of dicts."""
     return [
         dict(zip(columns, [field.get("VarCharValue") for field in row["Data"]]))
         for row in rows

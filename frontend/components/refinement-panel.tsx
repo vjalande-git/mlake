@@ -34,7 +34,6 @@ export function RefinementPanel({ question, sql, error, isEmpty, onSelectQuery }
     }
   }, [question, sql, error]);
 
-  // Auto-fetch refinements when empty results or error
   useEffect(() => {
     if ((isEmpty || error) && !fetched && !loading) {
       handleRefine();
@@ -53,7 +52,7 @@ export function RefinementPanel({ question, sql, error, isEmpty, onSelectQuery }
   }
 
   if (fetchError) {
-    return null; // Silently fail — refinement is a nice-to-have
+    return null;
   }
 
   if (!fetched || suggestions.length === 0) {

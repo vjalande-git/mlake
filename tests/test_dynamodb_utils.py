@@ -1,5 +1,3 @@
-"""Tests for shared DynamoDB utilities."""
-
 import json
 from decimal import Decimal
 

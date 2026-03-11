@@ -1,19 +1,3 @@
-"""
-Initial full-load from DynamoDB table to S3.
-
-Scans the entire DynamoDB table and writes all items to S3
-as JSON Lines files, partitioned by date. This is used for
-the initial backfill before DynamoDB Streams takes over for
-real-time sync.
-
-Invoked as a Lambda (or can run locally) with input:
-{
-    "table_name": "ItemsTable",
-    "s3_prefix": "items-table",
-    "batch_size": 1000
-}
-"""
-
 import os
 import logging
 from datetime import datetime, timezone
@@ -29,7 +13,6 @@ s3 = boto3.client("s3")
 
 BUCKET = os.environ["DATA_LAKE_BUCKET"]
 
-# Allowlist of cross-account role ARNs (set by CDK via env var)
 ALLOWED_ROLE_ARNS = set(
     arn.strip()
     for arn in os.environ.get("ALLOWED_ROLE_ARNS", "").split(",")
@@ -38,7 +21,6 @@ ALLOWED_ROLE_ARNS = set(
 
 
 def _get_dynamodb_client(role_arn: str | None = None):
-    """Get a DynamoDB client, optionally assuming a cross-account role."""
     if role_arn:
         if ALLOWED_ROLE_ARNS and role_arn not in ALLOWED_ROLE_ARNS:
             raise ValueError(f"role_arn not in allowlist: {role_arn}")

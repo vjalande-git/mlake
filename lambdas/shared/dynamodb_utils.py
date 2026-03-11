@@ -1,9 +1,3 @@
-"""
-Shared DynamoDB utilities.
-
-Common serialization/deserialization used by both stream_processor and initial_loader.
-"""
-
 from __future__ import annotations
 
 import base64
@@ -15,7 +9,6 @@ from boto3.dynamodb.types import TypeDeserializer, Binary
 
 
 class DynamoDBEncoder(json.JSONEncoder):
-    """JSON encoder that handles Decimal and Binary types from DynamoDB."""
 
     def default(self, o):
         if isinstance(o, Decimal):
@@ -33,10 +26,8 @@ _deserializer = TypeDeserializer()
 
 
 def deserialize_dynamodb_item(raw: dict) -> dict:
-    """Convert DynamoDB JSON format to plain Python dict."""
     return {k: _deserializer.deserialize(v) for k, v in raw.items()}
 
 
 def serialize_to_jsonl(items: List[dict]) -> str:
-    """Serialize a list of items to JSON Lines format."""
     return "\n".join(json.dumps(item, cls=DynamoDBEncoder) for item in items)

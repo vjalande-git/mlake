@@ -1,10 +1,3 @@
-"""
-JWT validation for Cognito tokens.
-
-Used when requests come via Lambda Function URL (no API Gateway authorizer).
-Validates the Bearer token against the Cognito User Pool's JWKS.
-"""
-
 import os
 import json
 import logging
@@ -20,11 +13,10 @@ COGNITO_REGION = os.environ.get("AWS_REGION", "eu-west-1")
 USER_POOL_ID = os.environ.get("COGNITO_USER_POOL_ID", "")
 
 _jwks_cache: dict = {"keys": None, "fetched_at": 0}
-JWKS_CACHE_TTL = 3600  # 1 hour
+JWKS_CACHE_TTL = 3600
 
 
 def _get_jwks() -> list[dict]:
-    """Fetch and cache JWKS from Cognito."""
     now = time.time()
     if _jwks_cache["keys"] and now - _jwks_cache["fetched_at"] < JWKS_CACHE_TTL:
         return _jwks_cache["keys"]
@@ -39,19 +31,7 @@ def _get_jwks() -> list[dict]:
 
 
 def validate_token(authorization: Optional[str]) -> dict:
-    """Validate a Cognito JWT and return the decoded payload.
-
-    Args:
-        authorization: The Authorization header value (e.g., "Bearer <token>")
-
-    Returns:
-        Decoded token payload dict.
-
-    Raises:
-        ValueError: If the token is missing, invalid, or expired.
-    """
     if not USER_POOL_ID:
-        # No user pool configured — skip validation (local dev)
         return {}
 
     if not authorization:
@@ -67,11 +47,9 @@ def validate_token(authorization: Optional[str]) -> dict:
     try:
         jwks = _get_jwks()
 
-        # Get the key ID from the token header
         unverified_header = jwt.get_unverified_header(token)
         kid = unverified_header.get("kid")
 
-        # Find the matching public key
         key_data = None
         for key in jwks:
             if key["kid"] == kid:
@@ -88,7 +66,7 @@ def validate_token(authorization: Optional[str]) -> dict:
             public_key,
             algorithms=["RS256"],
             issuer=issuer,
-            options={"verify_aud": False},  # Cognito ID tokens use no audience claim
+            options={"verify_aud": False},
         )
 
         return payload

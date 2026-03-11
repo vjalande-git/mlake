@@ -20,11 +20,9 @@ import * as sqs from "aws-cdk-lib/aws-sqs";
 import { Construct } from "constructs";
 import * as path from "path";
 import * as fs from "fs";
-
-// ===== Constants =====
 const PROJECT = "mlc-data-lake";
 const GLUE_DATABASE = "mlc_data_lake";
-const ATHENA_SCAN_CUTOFF_BYTES = 10_000_000_000; // 10 GB
+const ATHENA_SCAN_CUTOFF_BYTES = 10_000_000_000;
 const LAMBDA_PYTHON_RUNTIME = lambda.Runtime.PYTHON_3_12;
 
 interface S3Source {
@@ -54,19 +52,15 @@ export class MlcDataLakeStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // ===== Tags =====
     cdk.Tags.of(this).add("Project", PROJECT);
     cdk.Tags.of(this).add("ManagedBy", "CDK");
 
-    // ===== Load config =====
     const configPath = path.join(__dirname, "../../tables.json");
     const allConfigs: any[] = JSON.parse(fs.readFileSync(configPath, "utf-8"));
-    // Only provision infrastructure for s3/dynamodb sources; other types (e.g. athena-ctas) are externally managed
     const allSources: DataSource[] = allConfigs.filter((s: any) => s.type === "s3" || s.type === "dynamodb");
     const s3Sources = allSources.filter((s): s is S3Source => s.type === "s3");
     const dynamoSources = allSources.filter((s): s is DynamoDBSource => s.type === "dynamodb");
 
-    // ===== S3: Data Lake Bucket =====
     const dataLakeBucket = new s3.Bucket(this, "DataLakeBucket", {
       bucketName: `${PROJECT}-${this.account}`,
       removalPolicy: cdk.RemovalPolicy.RETAIN,
@@ -97,7 +91,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       encryption: s3.BucketEncryption.S3_MANAGED,
     });
 
-    // ===== Glue: Data Catalog Database =====
     new glue.CfnDatabase(this, "GlueDatabase", {
       catalogId: this.account,
       databaseInput: {
@@ -106,7 +99,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       },
     });
 
-    // ===== Glue: Crawler Role =====
     const crawlerRole = new iam.Role(this, "GlueCrawlerRole", {
       assumedBy: new iam.ServicePrincipal("glue.amazonaws.com"),
       managedPolicies: [
@@ -115,7 +107,6 @@ export class MlcDataLakeStack extends cdk.Stack {
     });
     dataLakeBucket.grantRead(crawlerRole);
 
-    // ===== Glue: CSV Classifier (ensures header row is recognized) =====
     const csvClassifier = new glue.CfnClassifier(this, "CsvClassifier", {
       csvClassifier: {
         name: `${PROJECT}-csv-with-headers`,
@@ -125,10 +116,8 @@ export class MlcDataLakeStack extends cdk.Stack {
       },
     });
 
-    // ===== Glue: One crawler per source (S3 + DynamoDB) =====
     const crawlerMap: Record<string, string> = {};
 
-    // Crawlers for S3 sources
     for (const source of s3Sources) {
       const crawlerName = `${PROJECT}-${source.name}`;
       crawlerMap[source.name] = crawlerName;
@@ -162,9 +151,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       crawler.addDependency(csvClassifier);
     }
 
-    // Glue tables for DynamoDB sources (explicit schema + partition projection)
-    // Crawlers fail on deeply nested DynamoDB JSON (column types exceed 131KB limit),
-    // so we define tables explicitly and let Athena discover partitions automatically.
     for (const source of dynamoSources) {
       const columns = Object.entries(source.columnDescriptions || {}).map(
         ([name, _desc]) => ({
@@ -181,7 +167,6 @@ export class MlcDataLakeStack extends cdk.Stack {
           tableType: "EXTERNAL_TABLE",
           parameters: {
             classification: "json",
-            // Partition projection: auto-discover year/month/day/hour partitions
             "projection.enabled": "true",
             "projection.year.type": "integer",
             "projection.year.range": "2024,2099",
@@ -217,7 +202,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       });
     }
 
-    // ===== Lambda: Crawler Trigger (S3 event → start crawler) =====
     const crawlerTriggerFn = new lambda.Function(this, "CrawlerTrigger", {
       functionName: `${PROJECT}-crawler-trigger`,
       runtime: LAMBDA_PYTHON_RUNTIME,
@@ -242,14 +226,12 @@ export class MlcDataLakeStack extends cdk.Stack {
       })
     );
 
-    // S3 event: any file created under tables/ triggers the crawler
     dataLakeBucket.addEventNotification(
       s3.EventType.OBJECT_CREATED,
       new s3n.LambdaDestination(crawlerTriggerFn),
       { prefix: "tables/" }
     );
 
-    // ===== Lambda: Parquet Converter (raw/ → tables/ as Parquet) =====
     const awsSdkPandasLayer = lambda.LayerVersion.fromLayerVersionArn(
       this,
       "AwsSdkPandasLayer",
@@ -274,17 +256,14 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     dataLakeBucket.grantReadWrite(parquetConverterFn);
 
-    // S3 event: any file created under raw/ triggers the Parquet converter
     dataLakeBucket.addEventNotification(
       s3.EventType.OBJECT_CREATED,
       new s3n.LambdaDestination(parquetConverterFn),
       { prefix: "raw/" }
     );
 
-    // ===== Build source metadata for NLQ prompt enrichment =====
-    // Column descriptions are read from bundled tables.json, not env vars (4KB limit).
     const sourceMetadata = allConfigs
-      .filter((s: any) => !s.hidden)  // Exclude hidden tables from NLQ schema
+      .filter((s: any) => !s.hidden)
       .map((s: any) => {
         const base: Record<string, any> = {
           name: s.name,
@@ -299,14 +278,11 @@ export class MlcDataLakeStack extends cdk.Stack {
         return base;
       });
 
-    // ===== DynamoDB: Stream Processor + Initial Loader =====
-    // Table prefix map: DynamoDB table name → S3 prefix
     const tablePrefixMap: Record<string, string> = {};
     for (const source of dynamoSources) {
       tablePrefixMap[source.tableName] = source.name;
     }
 
-    // Split DynamoDB sources: same-account vs cross-account
     const sameAccountDynamo = dynamoSources.filter(
       (s) => !s.sourceAccountId || s.sourceAccountId === this.account
     );
@@ -315,7 +291,6 @@ export class MlcDataLakeStack extends cdk.Stack {
     );
 
     if (dynamoSources.length > 0) {
-      // --- Stream Processor Lambda ---
       const lambdasDir = path.join(__dirname, "../../lambdas");
       const streamProcessorFn = new lambda.Function(this, "StreamProcessor", {
         functionName: `${PROJECT}-stream-processor`,
@@ -345,14 +320,12 @@ export class MlcDataLakeStack extends cdk.Stack {
 
       dataLakeBucket.grantWrite(streamProcessorFn);
 
-      // DLQ for poison records that fail after bisect + retries
       const streamDlq = new sqs.Queue(this, "StreamProcessorDLQ", {
         queueName: `${PROJECT}-stream-processor-dlq`,
         retentionPeriod: cdk.Duration.days(14),
         encryption: sqs.QueueEncryption.SQS_MANAGED,
       });
 
-      // Wire same-account DynamoDB streams directly
       for (const source of sameAccountDynamo) {
         streamProcessorFn.addEventSource(
           new lambdaEventSources.DynamoEventSource(
@@ -373,18 +346,15 @@ export class MlcDataLakeStack extends cdk.Stack {
         );
       }
 
-      // --- Cross-account DynamoDB via EventBridge Pipes ---
       if (crossAccountDynamo.length > 0) {
         const sourceAccountIds = [
           ...new Set(crossAccountDynamo.map((s) => s.sourceAccountId!)),
         ];
 
-        // EventBridge custom bus to receive cross-account DynamoDB stream events
         const cdcBus = new events.EventBus(this, "CdcEventBus", {
           eventBusName: `${PROJECT}-cdc`,
         });
 
-        // Allow source accounts to put events on this bus
         for (const sourceAccount of sourceAccountIds) {
           cdcBus.addToResourcePolicy(new iam.PolicyStatement({
             sid: `Allow-${sourceAccount}`,
@@ -395,7 +365,6 @@ export class MlcDataLakeStack extends cdk.Stack {
           }));
         }
 
-        // Rule: route DynamoDB CDC events to the stream processor Lambda
         new events.Rule(this, "CdcToStreamProcessor", {
           eventBus: cdcBus,
           ruleName: `${PROJECT}-cdc-to-stream-processor`,
@@ -405,14 +374,12 @@ export class MlcDataLakeStack extends cdk.Stack {
           targets: [new targets.LambdaFunction(streamProcessorFn)],
         });
 
-        // Output the bus ARN for source account pipe setup
         new cdk.CfnOutput(this, "CdcEventBusArn", {
           value: cdcBus.eventBusArn,
           description: "EventBridge bus ARN for cross-account DynamoDB CDC pipes",
         });
       }
 
-      // --- Initial Loader Lambda ---
       const initialLoaderFn = new lambda.Function(this, "InitialLoader", {
         functionName: `${PROJECT}-initial-loader`,
         runtime: LAMBDA_PYTHON_RUNTIME,
@@ -445,7 +412,6 @@ export class MlcDataLakeStack extends cdk.Stack {
 
       dataLakeBucket.grantWrite(initialLoaderFn);
 
-      // Grant DynamoDB scan access for same-account initial load
       for (const source of sameAccountDynamo) {
         initialLoaderFn.addToRolePolicy(
           new iam.PolicyStatement({
@@ -455,7 +421,6 @@ export class MlcDataLakeStack extends cdk.Stack {
         );
       }
 
-      // Grant sts:AssumeRole for cross-account initial load
       if (crossAccountDynamo.length > 0) {
         const sourceAccountIds = [
           ...new Set(crossAccountDynamo.map((s) => s.sourceAccountId!)),
@@ -470,7 +435,6 @@ export class MlcDataLakeStack extends cdk.Stack {
         );
       }
 
-      // --- Compaction Lambda (JSONL → Parquet, scheduled) ---
       const compactionFn = new lambda.Function(this, "Compaction", {
         functionName: `${PROJECT}-compaction`,
         runtime: LAMBDA_PYTHON_RUNTIME,
@@ -490,7 +454,6 @@ export class MlcDataLakeStack extends cdk.Stack {
 
       dataLakeBucket.grantReadWrite(compactionFn);
 
-      // Schedule: run compaction every hour
       new events.Rule(this, "CompactionSchedule", {
         ruleName: `${PROJECT}-compaction-hourly`,
         schedule: events.Schedule.rate(cdk.Duration.hours(1)),
@@ -498,7 +461,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       });
     }
 
-    // ===== Athena: Workgroup =====
     new athena.CfnWorkGroup(this, "AthenaWorkgroup", {
       name: PROJECT,
       state: "ENABLED",
@@ -514,7 +476,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       tags: [{ key: "Project", value: PROJECT }],
     });
 
-    // ===== Lambda: Query API =====
     const queryApiCodePath = path.join(__dirname, "../../lambdas/query_api");
     const queryApiFn = new lambda.Function(this, "QueryApi", {
       functionName: `${PROJECT}-query-api`,
@@ -552,7 +513,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       logRetention: logs.RetentionDays.TWO_WEEKS,
     });
 
-    // Grant Bedrock invoke access for Claude
     queryApiFn.addToRolePolicy(
       new iam.PolicyStatement({
         actions: ["bedrock:InvokeModel"],
@@ -604,12 +564,15 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     dataLakeBucket.grantReadWrite(queryApiFn);
 
-    // ===== Lambda Function URL (bypasses API Gateway 29s timeout) =====
+    // Lambda Function URL — auth handled by shared origin secret + Cognito JWT in Lambda
     const queryApiFnUrl = queryApiFn.addFunctionUrl({
-      authType: lambda.FunctionUrlAuthType.NONE, // JWT validated in Lambda
+      authType: lambda.FunctionUrlAuthType.NONE,
     });
 
-    // ===== CloudWatch Alarms =====
+    // Shared secret: CloudFront injects this header; Lambda rejects requests without it.
+    // This prevents direct Function URL access while allowing CloudFront through.
+    const originVerifySecret = `${PROJECT}-${this.account}-origin-verify`;
+
     const queryApiErrors = queryApiFn.metricErrors({
       period: cdk.Duration.minutes(5),
     });
@@ -633,7 +596,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       comparisonOperator: cloudwatch.ComparisonOperator.GREATER_THAN_THRESHOLD,
     });
 
-    // ===== Cognito: User Pool =====
     const userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: `${PROJECT}-users`,
       selfSignUpEnabled: false,
@@ -655,7 +617,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       },
     });
 
-    // ===== API Gateway =====
     const api = new apigateway.RestApi(this, "DataLakeApi", {
       restApiName: PROJECT,
       description: "MLC Data Lake - Natural Language Query API",
@@ -668,7 +629,6 @@ export class MlcDataLakeStack extends cdk.Stack {
 
     const lambdaIntegration = new apigateway.LambdaIntegration(queryApiFn);
 
-    // Cognito Authorizer
     const cognitoAuthorizer = new apigateway.CognitoUserPoolsAuthorizer(
       this,
       "CognitoAuthorizer",
@@ -684,20 +644,17 @@ export class MlcDataLakeStack extends cdk.Stack {
       authorizationType: apigateway.AuthorizationType.COGNITO,
     };
 
-    // CORS preflight config for authenticated endpoints
     const corsOptions: apigateway.CorsOptions = {
-      allowOrigins: apigateway.Cors.ALL_ORIGINS, // API Gateway preflight must be permissive; Lambda CORS middleware enforces origin
+      allowOrigins: apigateway.Cors.ALL_ORIGINS,
       allowMethods: apigateway.Cors.ALL_METHODS,
       allowHeaders: ["Content-Type", "Authorization", "X-Amz-Date", "X-Amz-Security-Token"],
     };
 
-    // Unauthenticated endpoints
-    api.root.addMethod("GET", lambdaIntegration); // GUI
+    api.root.addMethod("GET", lambdaIntegration);
     api.root.addResource("health").addMethod("GET", lambdaIntegration);
     const healthResource = api.root.getResource("health")!;
     healthResource.addResource("deep").addMethod("GET", lambdaIntegration);
 
-    // Authenticated endpoints (with CORS preflight)
     const tablesResource = api.root.addResource("tables");
     tablesResource.addMethod("GET", lambdaIntegration, authMethodOptions);
     tablesResource.addCorsPreflight(corsOptions);
@@ -731,7 +688,6 @@ export class MlcDataLakeStack extends cdk.Stack {
     invalidateResource.addMethod("POST", lambdaIntegration, authMethodOptions);
     invalidateResource.addCorsPreflight(corsOptions);
 
-    // ===== Frontend: S3 + CloudFront =====
     const frontendBucket = new s3.Bucket(this, "FrontendBucket", {
       bucketName: `${PROJECT}-frontend-${this.account}`,
       removalPolicy: cdk.RemovalPolicy.DESTROY,
@@ -744,7 +700,21 @@ export class MlcDataLakeStack extends cdk.Stack {
       signing: cloudfront.Signing.SIGV4_NO_OVERRIDE,
     });
 
-    // Lambda Function URL origin for /api/* (strip the domain from the URL)
+    // CloudFront Function: SPA routing — rewrite non-file paths to /index.html
+    const spaRewriteFn = new cloudfront.Function(this, "SpaRewrite", {
+      functionName: `${PROJECT}-spa-rewrite`,
+      code: cloudfront.FunctionCode.fromInline(`
+        function handler(event) {
+          var request = event.request;
+          var uri = request.uri;
+          if (uri.includes('.') || uri === '/') return request;
+          request.uri = '/index.html';
+          return request;
+        }
+      `),
+    });
+
+    // Lambda Function URL domain for CloudFront origin
     const fnUrlDomain = cdk.Fn.select(2, cdk.Fn.split("/", queryApiFnUrl.url));
 
     const distribution = new cloudfront.Distribution(this, "FrontendCDN", {
@@ -756,11 +726,18 @@ export class MlcDataLakeStack extends cdk.Stack {
         }),
         viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
+        functionAssociations: [{
+          function: spaRewriteFn,
+          eventType: cloudfront.FunctionEventType.VIEWER_REQUEST,
+        }],
       },
       additionalBehaviors: {
         "/api/*": {
           origin: new origins.HttpOrigin(fnUrlDomain, {
             protocolPolicy: cloudfront.OriginProtocolPolicy.HTTPS_ONLY,
+            customHeaders: {
+              "x-origin-verify": originVerifySecret,
+            },
           }),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
@@ -768,30 +745,11 @@ export class MlcDataLakeStack extends cdk.Stack {
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
         },
       },
-      errorResponses: [
-        {
-          httpStatus: 403,
-          responseHttpStatus: 200,
-          responsePagePath: "/index.html",
-          ttl: cdk.Duration.seconds(0),
-        },
-        {
-          httpStatus: 404,
-          responseHttpStatus: 200,
-          responsePagePath: "/index.html",
-          ttl: cdk.Duration.seconds(0),
-        },
-      ],
     });
 
-    // CORS_ORIGINS: /api/* routes are same-origin via CloudFront so no CORS needed
-    // in production. Only localhost is needed for local development.
-    // (Moved to initial Lambda environment to avoid circular dependency with CloudFront.)
-
-    // Set Cognito User Pool ID for in-Lambda JWT validation (Function URL bypasses API GW authorizer)
     queryApiFn.addEnvironment("COGNITO_USER_POOL_ID", userPool.userPoolId);
+    queryApiFn.addEnvironment("ORIGIN_VERIFY_SECRET", originVerifySecret);
 
-    // Deploy the Next.js static export to S3 + invalidate CloudFront cache
     const frontendOutDir = path.join(__dirname, "../../frontend/out");
     if (fs.existsSync(frontendOutDir)) {
       new s3deploy.BucketDeployment(this, "FrontendDeploy", {
@@ -802,7 +760,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       });
     }
 
-    // ===== Cognito: User Pool Client (after CloudFront for callback URLs) =====
     const userPoolClient = userPool.addClient("FrontendClient", {
       userPoolClientName: `${PROJECT}-frontend`,
       generateSecret: false,
@@ -830,7 +787,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       ],
     });
 
-    // ===== Cognito: Hosted UI Customization (lake theme) =====
     const hostedUiCss = `
       .background-customizable { background: linear-gradient(135deg, #0c2a35 0%, #1a4a5a 40%, #2a6f84 100%); }
       .banner-customizable { background-color: #1a3a4a; }
@@ -857,7 +813,6 @@ export class MlcDataLakeStack extends cdk.Stack {
       }
     );
 
-    // ===== Outputs =====
     new cdk.CfnOutput(this, "DataLakeBucketName", {
       value: dataLakeBucket.bucketName,
     });

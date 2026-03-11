@@ -1,10 +1,3 @@
-"""
-Query refinement service.
-
-When a query returns 0 rows or errors, asks Claude to suggest
-alternative queries the user might have meant.
-"""
-
 from __future__ import annotations
 
 import os
@@ -53,8 +46,6 @@ def suggest_refinements(
     error: Optional[str],
     schema_description: str,
 ) -> dict:
-    """Suggest refined queries when the original fails or returns empty."""
-
     context = f"Original question: {question}"
     if sql:
         context += f"\n\nGenerated SQL:\n{sql}"

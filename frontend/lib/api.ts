@@ -16,7 +16,6 @@ import type {
   AsyncPollResponse,
 } from "./types";
 
-// /api routes go through CloudFront → Lambda Function URL (no 29s timeout)
 const API_BASE = "/api";
 
 async function getAuthHeaders(): Promise<Record<string, string>> {
@@ -27,7 +26,6 @@ async function getAuthHeaders(): Promise<Record<string, string>> {
       return { Authorization: `Bearer ${token}` };
     }
   } catch {
-    // Not authenticated
   }
   return {};
 }
@@ -60,27 +58,20 @@ export async function fetchTables(): Promise<TablesResponse> {
   return request<TablesResponse>("/tables");
 }
 
-/**
- * Submit query asynchronously: generate SQL + start Athena, then poll until done.
- * Calls onSql as soon as the SQL is generated (before Athena completes).
- */
 export async function runQuery(
   question: string,
   onSql?: (sql: string) => void
 ): Promise<QueryResponse> {
-  // Step 1: Submit — gets SQL + starts Athena, returns immediately
   const submit = await request<AsyncSubmitResponse>("/query/submit", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ question }),
   });
 
-  // Notify caller of the generated SQL immediately
   if (onSql) onSql(submit.sql);
 
-  // Step 2: Poll until complete
   const POLL_INTERVAL_MS = 1000;
-  const MAX_POLLS = 900; // 15 minutes max
+  const MAX_POLLS = 900;
 
   for (let i = 0; i < MAX_POLLS; i++) {
     await new Promise((r) => setTimeout(r, POLL_INTERVAL_MS));
@@ -89,7 +80,6 @@ export async function runQuery(
 
     if (poll.status === "running") continue;
 
-    // Done — convert to QueryResponse shape
     return {
       question,
       sql: poll.sql || submit.sql,

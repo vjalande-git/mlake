@@ -1,10 +1,3 @@
-"""
-Smart summarization service.
-
-Generates an executive summary for large result sets (>1000 rows)
-so users get key takeaways before downloading the full dataset.
-"""
-
 import os
 import json
 import logging
@@ -40,8 +33,6 @@ def summarize_large_result(
     row_count: int,
     total_rows: int,
 ) -> str:
-    """Generate an executive summary for a large result set."""
-
     sample_rows = rows[:MAX_ROWS_FOR_SUMMARY]
 
     user_message = f"""Question: {question}
