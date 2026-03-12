@@ -71,7 +71,22 @@ GROUP BY brandname
 ORDER BY item_count DESC
 
 
-Example 2 — Important: never compare numeric (double/bigint) columns with empty string ''. Use IS NOT NULL for nulls. Only use CAST when the column type is string but holds numbers.
+Example 2 — Offer-level financial query (sortkey starts with 'offer#'):
+Question: "average margin percentage by brand"
+SQL:
+WITH latest AS (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY itemid, sortkey ORDER BY _event_timestamp DESC) AS rn
+  FROM mlc_data_lake.items_compacted
+  WHERE _event_type != 'REMOVE' AND sortkey LIKE 'offer#%'
+)
+SELECT brandname, AVG(margin_percentage) AS avg_margin_pct, COUNT(*) AS offer_count
+FROM latest
+WHERE rn = 1 AND margin_percentage IS NOT NULL
+GROUP BY brandname
+ORDER BY avg_margin_pct DESC
+
+
+Example 3 — Important: never compare numeric (double/bigint) columns with empty string ''. Use IS NOT NULL for nulls. Only use CAST when the column type is string but holds numbers.
 """
 
 

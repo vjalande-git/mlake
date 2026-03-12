@@ -39,31 +39,30 @@ def _get_tables_config() -> list[dict]:
     return _tables_config
 
 
+def _matches(cfg_name: str, table_name: str) -> bool:
+    return cfg_name.replace("-", "_") == table_name
+
+
 def _find_example_queries(table_name: str) -> list[str]:
     for cfg in _get_tables_config():
-        normalized = cfg["name"].replace("-", "_")
-        if normalized == table_name or table_name in normalized or normalized in table_name:
+        if _matches(cfg["name"], table_name):
             return cfg.get("exampleQueries", [])
     return []
 
 
 def _is_hidden(table_name: str) -> bool:
     for cfg in _get_tables_config():
-        normalized = cfg["name"].replace("-", "_")
-        if normalized == table_name or table_name in normalized or normalized in table_name:
+        if _matches(cfg["name"], table_name):
             return cfg.get("hidden", False)
     return False
 
 
 def _find_metadata(table_name: str) -> Optional[dict]:
     for meta in _get_source_metadata():
-        normalized = meta["name"].replace("-", "_")
-        if normalized == table_name or table_name == normalized or \
-           normalized in table_name or table_name in normalized:
+        if _matches(meta["name"], table_name):
             result = dict(meta)
             for cfg in _get_tables_config():
-                cfg_norm = cfg["name"].replace("-", "_")
-                if cfg_norm == table_name or table_name in cfg_norm or cfg_norm in table_name:
+                if _matches(cfg["name"], table_name):
                     if "columnDescriptions" not in result:
                         result["columnDescriptions"] = cfg.get("columnDescriptions", {})
                     if "primaryKey" not in result and cfg.get("primaryKey"):
@@ -74,8 +73,7 @@ def _find_metadata(table_name: str) -> Optional[dict]:
             return result
 
     for cfg in _get_tables_config():
-        cfg_norm = cfg["name"].replace("-", "_")
-        if cfg_norm == table_name or table_name in cfg_norm or cfg_norm in table_name:
+        if _matches(cfg["name"], table_name):
             if cfg.get("hidden"):
                 return None
             return {

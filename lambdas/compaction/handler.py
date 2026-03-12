@@ -14,6 +14,78 @@ BUCKET = os.environ.get("DATA_LAKE_BUCKET", "")
 SOURCE_METADATA = json.loads(os.environ.get("SOURCE_METADATA", "[]"))
 
 
+def _safe_amount(obj, key="amount"):
+    if isinstance(obj, dict):
+        return obj.get(key)
+    return None
+
+
+def _flatten_record(rec: dict) -> dict:
+    flat = {}
+    for k, v in rec.items():
+        if isinstance(v, (dict, list)):
+            continue
+        flat[k] = v
+
+    sk = rec.get("sortKey", "")
+    if not sk.startswith("offer#"):
+        main_img = rec.get("mainImage")
+        if isinstance(main_img, dict):
+            flat["mainimage"] = main_img.get("link")
+        bp = rec.get("bulletPoints")
+        if isinstance(bp, list):
+            flat["bulletpoints"] = " | ".join(str(b) for b in bp)
+        kw = rec.get("keywords")
+        if isinstance(kw, list):
+            flat["keywords"] = ", ".join(str(k) for k in kw)
+        gi = rec.get("globalInsights")
+        if isinstance(gi, dict):
+            flat["global_reviews"] = gi.get("reviews")
+            flat["global_rating"] = gi.get("rating")
+            flat["global_price"] = _safe_amount(gi.get("price"))
+        return flat
+
+    sp = rec.get("sellingPrice")
+    flat["selling_price"] = _safe_amount(sp)
+    flat["selling_currency"] = _safe_amount(sp, "currency")
+
+    op = rec.get("originalPrice")
+    flat["original_price"] = _safe_amount(op)
+
+    bp = rec.get("basePrice")
+    flat["base_price"] = _safe_amount(bp)
+
+    bcs = rec.get("bcsProfitability")
+    if isinstance(bcs, dict):
+        flat["margin"] = _safe_amount(bcs.get("margin"))
+        flat["margin_percentage"] = bcs.get("marginPercentage")
+        flat["bcs_price"] = _safe_amount(bcs.get("price"))
+        flat["total_cost"] = _safe_amount(bcs.get("totalCost"))
+
+    cbc = rec.get("costsByCategory")
+    if isinstance(cbc, dict):
+        flat["cost_total"] = _safe_amount(cbc.get("total"))
+        flat["cost_marketplace"] = _safe_amount(cbc.get("marketplace"))
+        flat["cost_cogs"] = _safe_amount(cbc.get("cogs"))
+        flat["cost_marketing"] = _safe_amount(cbc.get("marketing"))
+        flat["cost_fulfillment"] = _safe_amount(cbc.get("fulfillmentAndDelivery"))
+        flat["cost_first_mile"] = _safe_amount(cbc.get("firstMileLogistics"))
+        flat["cost_sales_tax"] = _safe_amount(cbc.get("salesTax"))
+
+    flat["vat_rate"] = rec.get("vatRateDecimal")
+    flat["fulfillment_channel"] = rec.get("fulfillmentChannel")
+    flat["is_published"] = rec.get("isPublished") or rec.get("published")
+
+    return flat
+
+
+def _flatten_dataframe(df):
+    import pandas as pd
+    records = df.to_dict("records")
+    flattened = [_flatten_record(r) for r in records]
+    return pd.DataFrame(flattened)
+
+
 def handler(event, context):
     import awswrangler as wr
     import pandas as pd
@@ -47,20 +119,24 @@ def handler(event, context):
         logger.info(f"Found {len(jsonl_keys)} JSONL files for {prefix}")
 
         try:
-            dfs = []
-            for key in jsonl_keys:
-                path = f"s3://{BUCKET}/{key}"
-                df = wr.s3.read_json(path=path, lines=True)
-                if not df.empty:
-                    dfs.append(df)
+            all_records = []
+            for i, key in enumerate(jsonl_keys):
+                body = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read().decode("utf-8")
+                for line in body.strip().split("\n"):
+                    if line:
+                        all_records.append(_flatten_record(json.loads(line)))
+                if (i + 1) % 500 == 0:
+                    logger.info(f"Read {i + 1}/{len(jsonl_keys)} files, {len(all_records)} records so far")
 
-            if not dfs:
+            if not all_records:
                 logger.info(f"All JSONL files empty for {prefix}, skipping")
                 results.append({"prefix": prefix, "status": "skipped", "reason": "all_empty"})
                 continue
 
-            combined = pd.concat(dfs, ignore_index=True)
-            logger.info(f"Combined {len(combined)} records from {len(dfs)} files for {prefix}")
+            logger.info(f"Read {len(all_records)} records from {len(jsonl_keys)} files for {prefix}")
+            combined = pd.DataFrame(all_records)
+            logger.info(f"DataFrame with {len(combined)} rows, {len(combined.columns)} columns for {prefix}")
+            del all_records
         except Exception as e:
             logger.error(f"Failed to read JSONL files for {prefix}: {e}")
             results.append({"prefix": prefix, "status": "error", "error": str(e)})

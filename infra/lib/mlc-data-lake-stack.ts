@@ -627,6 +627,19 @@ export class MlcDataLakeStack extends cdk.Stack {
         throttlingRateLimit: 50,
         throttlingBurstLimit: 100,
       },
+      policy: new iam.PolicyDocument({
+        statements: [
+          new iam.PolicyStatement({
+            effect: iam.Effect.ALLOW,
+            principals: [new iam.AnyPrincipal()],
+            actions: ["execute-api:Invoke"],
+            resources: [
+              "execute-api:/*/GET/health",
+              "execute-api:/*/GET/health/*",
+            ],
+          }),
+        ],
+      }),
     });
 
     const lambdaIntegration = new apigateway.LambdaIntegration(queryApiFn);

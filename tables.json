@@ -68,6 +68,27 @@
       "weight": "Product weight",
       "lengthunit": "Unit for length dimensions",
       "massunit": "Unit for weight",
+      "global_reviews": "Global review count (item rows only)",
+      "global_rating": "Global average rating (item rows only)",
+      "global_price": "Global price amount (item rows only)",
+      "selling_price": "Selling price amount (offer rows only)",
+      "selling_currency": "Selling price currency (offer rows only)",
+      "original_price": "Original listing price (offer rows only)",
+      "base_price": "Base price amount (offer rows only)",
+      "margin": "Profit margin amount in selling currency (offer rows only)",
+      "margin_percentage": "Margin as fraction of price, e.g. 0.28 = 28% (offer rows only)",
+      "bcs_price": "BCS calculated price (offer rows only)",
+      "total_cost": "Total cost amount (offer rows only)",
+      "cost_total": "Sum of all cost categories (offer rows only)",
+      "cost_marketplace": "Marketplace fees (offer rows only)",
+      "cost_cogs": "Cost of goods sold (offer rows only)",
+      "cost_marketing": "Marketing cost (offer rows only)",
+      "cost_fulfillment": "Fulfillment and delivery cost (offer rows only)",
+      "cost_first_mile": "First mile logistics cost (offer rows only)",
+      "cost_sales_tax": "Sales tax / VAT cost (offer rows only)",
+      "vat_rate": "VAT rate as decimal (offer rows only)",
+      "fulfillment_channel": "Fulfillment channel e.g. FBA (offer rows only)",
+      "is_published": "Whether the offer is published (offer rows only)",
       "_event_type": "CDC event type: INSERT, MODIFY, REMOVE, or INITIAL_LOAD",
       "_event_timestamp": "When the change occurred"
     },
@@ -75,7 +96,10 @@
       "how many items per brand",
       "list all brands and their item count",
       "show items from AMAZON_UNITED_KINGDOM",
-      "which brands have the most products"
+      "which brands have the most products",
+      "average margin percentage by brand",
+      "which brands have negative margins",
+      "total cost breakdown by marketplace"
     ]
   }
 ]
