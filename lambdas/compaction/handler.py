@@ -20,7 +20,116 @@ def _safe_amount(obj, key="amount"):
     return None
 
 
-def _flatten_record(rec: dict) -> dict:
+def _derive_curation_entity_type(sk: str) -> str:
+    if sk == "BRAND":
+        return "brand"
+    if sk.startswith("PRODUCT#"):
+        return "product"
+    if sk.startswith("historicalSales#"):
+        return "historical"
+    if sk == "reportTracker":
+        return "report_tracker"
+    if sk == "RATECARD_METADATA":
+        return "ratecard_metadata"
+    if sk.startswith("RATECARD_v"):
+        return "ratecard_version"
+    return "unknown"
+
+
+def _flatten_curation_record(rec: dict) -> dict:
+    flat = {}
+    for k, v in rec.items():
+        if isinstance(v, (dict, list)):
+            continue
+        flat[k] = v
+
+    sk = rec.get("sk", "")
+    entity_type = _derive_curation_entity_type(sk)
+    flat["entity_type"] = entity_type
+
+    if entity_type == "brand":
+        _flatten_brand(rec, flat)
+    elif entity_type == "product":
+        _flatten_product(rec, flat)
+    elif entity_type == "historical":
+        flat["marketplace"] = sk.split("#", 1)[1] if "#" in sk else None
+    elif entity_type == "ratecard_metadata":
+        flat["ratecard_name"] = rec.get("name")
+        flat["ratecard_category"] = rec.get("category")
+        flat["ratecard_valid_from"] = rec.get("validFrom")
+
+    return flat
+
+
+def _flatten_brand(rec: dict, flat: dict):
+    bi = rec.get("brandInfo")
+    if isinstance(bi, dict):
+        flat["brand_name"] = bi.get("brandName")
+        flat["poc_name"] = bi.get("pocName")
+        flat["poc_email_address"] = bi.get("pocEmailAddress")
+        flat["poc_phone_number"] = bi.get("pocPhoneNumber")
+        flat["vat_id"] = bi.get("vatID")
+        flat["manufacturer"] = bi.get("manufacturer")
+        flat["comment"] = bi.get("comment")
+        flat["main_marketplace"] = bi.get("mainMarketplace")
+        flat["legal_entity_name"] = bi.get("legalEntityName")
+        flat["address"] = bi.get("address")
+        flat["post_code"] = bi.get("postCode")
+        flat["locality"] = bi.get("locality")
+        flat["business_registration_country"] = bi.get("businessRegistrationCountry")
+
+    ct = rec.get("commercialTerms")
+    if isinstance(ct, dict):
+        flat["contract_status"] = ct.get("contractStatus")
+        flat["date_of_signature"] = ct.get("dateOfSignature")
+        flat["revenue_model"] = ct.get("revenueModel")
+        flat["payment_method_due_date_in_days"] = ct.get("paymentMethodDueDateInDays")
+        flat["product_order_discount"] = ct.get("productOrderDiscount")
+        flat["product_order_discount_duration_in_months"] = ct.get("productOrderDiscountDurationInMonths")
+        flat["po_closure_days_terms"] = ct.get("poClosureDaysTerms")
+        flat["commercial_minimum_order_quantity"] = ct.get("minimumOrderQuantity")
+        flat["unsellable_brand_contribution"] = ct.get("unsellableBrandContribution")
+        flat["brand_return_rights"] = ct.get("brandReturnRights")
+        flat["marketplace_strategy"] = ct.get("marketplaceStrategy")
+        flat["termination_reason"] = ct.get("terminationReason")
+        flat["termination_date"] = ct.get("terminationDate")
+        flat["termination_notice_date"] = ct.get("terminationNoticeDate")
+
+    spf = rec.get("sourcingProductsFilters")
+    if isinstance(spf, dict):
+        flat["sourcing_min_asp"] = spf.get("minASP")
+        flat["sourcing_max_asp"] = spf.get("maxASP")
+        flat["sourcing_min_rating"] = spf.get("minRating")
+        flat["sourcing_min_reviews"] = spf.get("minReviews")
+
+    ss = rec.get("sourcingStatus")
+    if isinstance(ss, dict):
+        flat["sourcing_status"] = ss.get("status")
+        flat["sourcing_error_reason"] = ss.get("errorReason")
+        flat["sourcing_status_updated_at"] = ss.get("statusUpdatedAt")
+
+
+def _flatten_product(rec: dict, flat: dict):
+    img = rec.get("image")
+    if isinstance(img, dict):
+        flat["image_link"] = img.get("link")
+        flat["image_width"] = img.get("width")
+        flat["image_height"] = img.get("height")
+
+    lc = rec.get("logisticConstraints")
+    if not isinstance(lc, dict):
+        lc = rec.get("logisticConstraintsManualOverride")
+    if isinstance(lc, dict):
+        flat["logistic_units_per_box"] = lc.get("numberOfUnitsPerBox")
+        flat["logistic_units_per_pallet"] = lc.get("numberOfUnitsPerPallet")
+        flat["logistic_units_per_20ft"] = lc.get("numberOfUnitsPer20ftContainer")
+        flat["logistic_units_per_40ft"] = lc.get("numberOfUnitsPer40ftContainer")
+
+
+def _flatten_record(rec: dict, prefix: str = "items") -> dict:
+    if prefix == "curation":
+        return _flatten_curation_record(rec)
+
     flat = {}
     for k, v in rec.items():
         if isinstance(v, (dict, list)):
@@ -79,10 +188,10 @@ def _flatten_record(rec: dict) -> dict:
     return flat
 
 
-def _flatten_dataframe(df):
+def _flatten_dataframe(df, prefix: str = "items"):
     import pandas as pd
     records = df.to_dict("records")
-    flattened = [_flatten_record(r) for r in records]
+    flattened = [_flatten_record(r, prefix) for r in records]
     return pd.DataFrame(flattened)
 
 
@@ -124,7 +233,7 @@ def handler(event, context):
                 body = s3.get_object(Bucket=BUCKET, Key=key)["Body"].read().decode("utf-8")
                 for line in body.strip().split("\n"):
                     if line:
-                        all_records.append(_flatten_record(json.loads(line)))
+                        all_records.append(_flatten_record(json.loads(line), prefix))
                 if (i + 1) % 500 == 0:
                     logger.info(f"Read {i + 1}/{len(jsonl_keys)} files, {len(all_records)} records so far")
 

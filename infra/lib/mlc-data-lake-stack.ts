@@ -40,6 +40,7 @@ interface DynamoDBSource {
   tableArn: string;
   streamArn: string;
   sourceAccountId?: string;
+  crossAccountRoleName?: string;
   primaryKey: string;
   sortKey?: string;
   columnDescriptions?: Record<string, string>;
@@ -190,6 +191,32 @@ export class MlcDataLakeStack extends cdk.Stack {
       cost_sales_tax: "double",
       vat_rate: "double",
       is_published: "boolean",
+      version: "bigint",
+      casepackquantity: "bigint",
+      minimumorderquantity: "bigint",
+      iscentraleuropeanprogram: "boolean",
+      payment_method_due_date_in_days: "bigint",
+      product_order_discount: "double",
+      product_order_discount_duration_in_months: "bigint",
+      po_closure_days_terms: "bigint",
+      commercial_minimum_order_quantity: "bigint",
+      unsellable_brand_contribution: "double",
+      brand_return_rights: "double",
+      sourcing_min_asp: "double",
+      sourcing_max_asp: "double",
+      sourcing_min_rating: "double",
+      sourcing_min_reviews: "bigint",
+      image_width: "double",
+      image_height: "double",
+      autoreplenishmentavgdiscountrate: "double",
+      autoreplenishmentsalesratio: "double",
+      unsellablereturnratio: "double",
+      productreturnsratioextracted: "double",
+      productreturnsratiomanualoverride: "double",
+      logistic_units_per_box: "bigint",
+      logistic_units_per_pallet: "bigint",
+      logistic_units_per_20ft: "bigint",
+      logistic_units_per_40ft: "bigint",
     };
 
     const compactedConfigs = allConfigs.filter((s: any) => s.type === "athena-ctas");
@@ -402,7 +429,11 @@ export class MlcDataLakeStack extends cdk.Stack {
           eventPattern: {
             source: [`${PROJECT}.cdc`],
           },
-          targets: [new targets.LambdaFunction(streamProcessorFn)],
+          targets: [new targets.LambdaFunction(streamProcessorFn, {
+            deadLetterQueue: streamDlq,
+            retryAttempts: 3,
+            maxEventAge: cdk.Duration.hours(1),
+          })],
         });
 
         new cdk.CfnOutput(this, "CdcEventBusArn", {
@@ -433,9 +464,10 @@ export class MlcDataLakeStack extends cdk.Stack {
         environment: {
           DATA_LAKE_BUCKET: dataLakeBucket.bucketName,
           ALLOWED_ROLE_ARNS: crossAccountDynamo.length > 0
-            ? [...new Set(crossAccountDynamo.map((s) => s.sourceAccountId!))].map(
-                (acct) => `arn:aws:iam::${acct}:role/${PROJECT}-cross-account-scan`
-              ).join(",")
+            ? crossAccountDynamo.map((s) => {
+                const roleName = s.crossAccountRoleName || `${PROJECT}-cross-account-scan`;
+                return `arn:aws:iam::${s.sourceAccountId}:role/${roleName}`;
+              }).join(",")
             : "",
         },
         logRetention: logs.RetentionDays.TWO_WEEKS,
@@ -453,15 +485,14 @@ export class MlcDataLakeStack extends cdk.Stack {
       }
 
       if (crossAccountDynamo.length > 0) {
-        const sourceAccountIds = [
-          ...new Set(crossAccountDynamo.map((s) => s.sourceAccountId!)),
-        ];
+        const crossAccountRoleArns = crossAccountDynamo.map((s) => {
+          const roleName = s.crossAccountRoleName || `${PROJECT}-cross-account-scan`;
+          return `arn:aws:iam::${s.sourceAccountId}:role/${roleName}`;
+        });
         initialLoaderFn.addToRolePolicy(
           new iam.PolicyStatement({
             actions: ["sts:AssumeRole"],
-            resources: sourceAccountIds.map(
-              (acct) => `arn:aws:iam::${acct}:role/${PROJECT}-cross-account-scan`
-            ),
+            resources: crossAccountRoleArns,
           })
         );
       }
