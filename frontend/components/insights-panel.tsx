@@ -95,7 +95,7 @@ export function InsightsPanel({
     return (
       <button
         onClick={handleAnalyze}
-        className="mt-3 flex cursor-pointer items-center gap-2 rounded-xl border border-blue-2 bg-gradient-to-r from-blue-0 to-sea-0 px-4 py-2.5 text-[13px] font-semibold text-blue-8 shadow-sm transition-all hover:border-blue-4 hover:shadow-md"
+        className="mt-3 flex cursor-pointer items-center gap-2 rounded-xl border border-blue-2 bg-gradient-to-r from-blue-0 to-sea-0 px-4 py-2.5 text-[13px] font-semibold text-accent shadow-sm transition-all hover:border-blue-4 hover:shadow-md"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <circle cx="12" cy="12" r="10" />
@@ -112,7 +112,7 @@ export function InsightsPanel({
       <div className="mt-3 rounded-xl border border-blue-2 bg-gradient-to-r from-blue-0 to-sea-0 px-5 py-4">
         <div className="flex items-center gap-3">
           <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-blue-2 border-t-blue-7" />
-          <span className="text-[13px] font-medium text-blue-8">Analyzing your data...</span>
+          <span className="text-[13px] font-medium text-accent">Analyzing your data...</span>
         </div>
       </div>
     );
@@ -124,7 +124,7 @@ export function InsightsPanel({
         <p className="text-[13px] text-error">{error}</p>
         <button
           onClick={handleAnalyze}
-          className="mt-2 cursor-pointer text-[12px] font-medium text-blue-8 underline hover:text-accent"
+          className="mt-2 cursor-pointer text-[12px] font-medium text-blue-9 underline hover:text-accent"
         >
           Try again
         </button>
@@ -140,7 +140,7 @@ export function InsightsPanel({
       style={{ animation: "fadeIn 0.3s ease" }}
     >
       <div className="mb-3 flex items-center gap-2">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-blue-8">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-blue-9">
           <circle cx="12" cy="12" r="10" />
           <line x1="12" y1="16" x2="12" y2="12" />
           <line x1="12" y1="8" x2="12.01" y2="8" />
@@ -169,7 +169,7 @@ export function InsightsPanel({
               <button
                 key={i}
                 onClick={() => onSelectQuery?.(block.content)}
-                className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border border-blue-2 bg-white px-3 py-2 text-left text-[13px] text-blue-8 shadow-sm transition-all hover:border-blue-4 hover:bg-blue-0 hover:shadow-md dark:bg-card"
+                className="flex w-full cursor-pointer items-center gap-2.5 rounded-lg border border-blue-2 bg-white px-3 py-2 text-left text-[13px] text-accent shadow-sm transition-all hover:border-blue-4 hover:bg-blue-0 hover:shadow-md"
               >
                 <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="shrink-0 text-blue-7">
                   <circle cx="11" cy="11" r="8" />
@@ -202,7 +202,7 @@ export function InsightsPanel({
               <button
                 key={i}
                 onClick={() => onSelectQuery(q)}
-                className="cursor-pointer rounded-full border border-blue-2 bg-white px-3 py-1.5 text-[12px] font-medium text-blue-8 transition-all hover:border-blue-4 hover:bg-blue-0 hover:shadow-sm dark:bg-card"
+                className="cursor-pointer rounded-full border border-blue-2 bg-white px-3 py-1.5 text-[12px] font-medium text-accent transition-all hover:border-blue-4 hover:bg-blue-0 hover:shadow-sm"
               >
                 {q}
               </button>

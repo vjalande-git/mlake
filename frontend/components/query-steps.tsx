@@ -74,7 +74,7 @@ function StepIndicator({ status, index }: { status: StepStatus; index: number })
   }
 
   return (
-    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-0 text-dimmer">
+    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-blue-0 text-muted">
       {stepIcons[index]}
     </div>
   );
@@ -88,7 +88,7 @@ function SqlExplainer({ sql }: { sql: string }) {
     <div className="mt-2">
       <button
         onClick={() => setExpanded(!expanded)}
-        className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-blue-8 transition-colors hover:bg-blue-0 hover:text-accent"
+        className="flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[12px] font-medium text-blue-9 transition-colors hover:bg-blue-0 hover:text-accent"
       >
         <svg
           width="12"
@@ -208,7 +208,7 @@ export function QuerySteps({
                 {step.title}
               </span>
               {step.time && (
-                <span className="ml-auto rounded-md bg-blue-0 px-2 py-0.5 font-mono text-[11px] text-blue-8">
+                <span className="ml-auto rounded-md bg-blue-0 px-2 py-0.5 font-mono text-[11px] text-blue-9">
                   {step.time}s
                 </span>
               )}

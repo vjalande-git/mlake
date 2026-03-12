@@ -201,7 +201,7 @@ export function QueryInput({
                 <line x1="21" y1="21" x2="16.65" y2="16.65" />
               </svg>
               <span className="flex-1 text-[13px]">{s.query}</span>
-              <span className="shrink-0 rounded-md bg-blue-0 px-2 py-0.5 text-[11px] font-medium text-blue-8">
+              <span className="shrink-0 rounded-md bg-blue-0 px-2 py-0.5 text-[11px] font-medium text-blue-9">
                 {s.table}
               </span>
             </button>

@@ -59,7 +59,7 @@ export function HistoryPanel({
                     Error
                   </span>
                 ) : (
-                  <span className="shrink-0 rounded-full bg-blue-0 px-2 py-0.5 text-[10px] font-medium text-blue-8">
+                  <span className="shrink-0 rounded-full bg-blue-0 px-2 py-0.5 text-[10px] font-medium text-blue-9">
                     {q.row_count} rows
                   </span>
                 )}

@@ -81,10 +81,10 @@ export function TableChips({ onSelectQuery }: TableChipsProps) {
           <div className="border-b border-border px-5 py-3">
             <div className="flex items-center gap-2">
               <h3 className="text-[14px] font-bold text-heading">{expanded.name}</h3>
-              <span className="rounded-md bg-blue-0 px-2 py-0.5 text-[11px] font-medium text-blue-8">
+              <span className="rounded-md bg-blue-0 px-2 py-0.5 text-[11px] font-medium text-blue-9">
                 {expanded.source_type}
               </span>
-              <span className="rounded-md bg-blue-0 px-2 py-0.5 text-[11px] font-medium text-blue-8">
+              <span className="rounded-md bg-blue-0 px-2 py-0.5 text-[11px] font-medium text-blue-9">
                 {expanded.columns?.length ?? 0} columns
               </span>
             </div>

@@ -67,7 +67,7 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
     return (
       <button
         onClick={handleVisualize}
-        className="flex cursor-pointer items-center gap-2 rounded-xl border border-blue-2 bg-gradient-to-r from-sea-0 to-blue-0 px-4 py-2.5 text-[13px] font-semibold text-blue-8 shadow-sm transition-all hover:border-blue-4 hover:shadow-md"
+        className="flex cursor-pointer items-center gap-2 rounded-xl border border-blue-2 bg-gradient-to-r from-sea-0 to-blue-0 px-4 py-2.5 text-[13px] font-semibold text-accent shadow-sm transition-all hover:border-blue-4 hover:shadow-md"
       >
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <line x1="18" y1="20" x2="18" y2="10" />
@@ -84,7 +84,7 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
       <div className="rounded-xl border border-blue-2 bg-gradient-to-r from-sea-0 to-blue-0 px-5 py-4">
         <div className="flex items-center gap-3">
           <span className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-blue-2 border-t-blue-7" />
-          <span className="text-[13px] font-medium text-blue-8">Picking the best chart...</span>
+          <span className="text-[13px] font-medium text-accent">Picking the best chart...</span>
         </div>
       </div>
     );
@@ -94,7 +94,7 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
     return (
       <div className="rounded-xl border border-error-border bg-error-bg px-5 py-4">
         <p className="text-[13px] text-error">{error}</p>
-        <button onClick={handleVisualize} className="mt-2 cursor-pointer text-[12px] font-medium text-blue-8 underline hover:text-accent">
+        <button onClick={handleVisualize} className="mt-2 cursor-pointer text-[12px] font-medium text-blue-9 underline hover:text-accent">
           Try again
         </button>
       </div>
@@ -119,14 +119,14 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
     >
       <div className="mb-3 flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-blue-8">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="text-blue-9">
             <line x1="18" y1="20" x2="18" y2="10" />
             <line x1="12" y1="20" x2="12" y2="4" />
             <line x1="6" y1="20" x2="6" y2="14" />
           </svg>
           <span className="text-[13px] font-bold text-heading">{config.title || "Chart"}</span>
         </div>
-        <span className="rounded-full bg-blue-0 px-2 py-0.5 text-[10px] font-medium text-blue-8">
+        <span className="rounded-full bg-blue-0 px-2 py-0.5 text-[10px] font-medium text-blue-9">
           {config.chart_type}
         </span>
       </div>

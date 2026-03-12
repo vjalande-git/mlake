@@ -52,6 +52,17 @@ Data source types:
    - Same columns as the original DynamoDB table, same deduplication needed
    - ALWAYS prefer compacted tables over raw DynamoDB tables when both exist
 
+4. Sort key patterns for items_compacted (sortkey column):
+   - 'itemInfo' — base item attributes (brandname, itemstatus, dimensions, etc.)
+   - 'listing#AMAZON_GERMANY', 'listing#AMAZON_UNITED_KINGDOM', etc. — per-marketplace listing data (no financial columns)
+   - 'offer#AMAZON_GERMANY#offerSku#...', 'offer#AMAZON_UNITED_KINGDOM#offerSku#...' — per-marketplace offer data WITH financials (selling_price, margin, margin_percentage, costs, etc.)
+   - 'itemDescription#en-US', 'itemDescription#de-DE', etc. — localized descriptions
+   - 'brand' — brand-level data
+   - For financial queries (price, margin, cost): sortkey LIKE 'offer#%'
+   - For marketplace listing info: sortkey LIKE 'listing#%'
+   - To filter for item-level data only: sortkey = 'itemInfo'
+   - The marketplace name is embedded in the sortkey after '#', e.g. sortkey = 'listing#AMAZON_GERMANY'
+
 When the schema specifies column descriptions (after --), use them to understand the data semantics.
 
 Here are example question-to-SQL translations using actual tables in this database:
@@ -86,7 +97,7 @@ GROUP BY brandname
 ORDER BY avg_margin_pct DESC
 
 
-Example 3 — Important: never compare numeric (double/bigint) columns with empty string ''. Use IS NOT NULL for nulls. Only use CAST when the column type is string but holds numbers.
+Example 3 — CRITICAL: numeric columns (double, bigint, boolean) must NEVER be compared with empty string ''. WRONG: margin_percentage != '' or selling_price != ''. RIGHT: margin_percentage IS NOT NULL. Only string columns can use != ''. Only use CAST when the column type is string but holds numbers.
 """
 
 

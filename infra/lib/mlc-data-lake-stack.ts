@@ -202,6 +202,66 @@ export class MlcDataLakeStack extends cdk.Stack {
       });
     }
 
+    const parquetTypeMap: Record<string, string> = {
+      _event_timestamp: "bigint",
+      height: "double",
+      width: "double",
+      length: "double",
+      weight: "double",
+      global_reviews: "double",
+      global_rating: "double",
+      global_price: "double",
+      selling_price: "double",
+      original_price: "double",
+      base_price: "double",
+      margin: "double",
+      margin_percentage: "double",
+      bcs_price: "double",
+      total_cost: "double",
+      cost_total: "double",
+      cost_marketplace: "double",
+      cost_cogs: "double",
+      cost_marketing: "double",
+      cost_fulfillment: "double",
+      cost_first_mile: "double",
+      cost_sales_tax: "double",
+      vat_rate: "double",
+      is_published: "boolean",
+    };
+
+    const compactedConfigs = allConfigs.filter((s: any) => s.type === "athena-ctas");
+    for (const compacted of compactedConfigs) {
+      const sourceName = compacted.name.replace("_compacted", "");
+      const compactedColumns = Object.entries(compacted.columnDescriptions || {}).map(
+        ([name, _desc]) => ({
+          name: name.toLowerCase(),
+          type: parquetTypeMap[name.toLowerCase()] || "string",
+        })
+      );
+
+      new glue.CfnTable(this, `Table-${compacted.name}`, {
+        catalogId: this.account,
+        databaseName: GLUE_DATABASE,
+        tableInput: {
+          name: compacted.name,
+          tableType: "EXTERNAL_TABLE",
+          parameters: {
+            classification: "parquet",
+          },
+          storageDescriptor: {
+            columns: compactedColumns,
+            location: `s3://${dataLakeBucket.bucketName}/tables/${sourceName}/compacted/`,
+            inputFormat: "org.apache.hadoop.hive.ql.io.parquet.MapredParquetInputFormat",
+            outputFormat: "org.apache.hadoop.hive.ql.io.parquet.MapredParquetOutputFormat",
+            serdeInfo: {
+              serializationLibrary: "org.apache.hadoop.hive.ql.io.parquet.serde.ParquetHiveSerDe",
+              parameters: { "serialization.format": "1" },
+            },
+          },
+        },
+      });
+    }
+
     const crawlerTriggerFn = new lambda.Function(this, "CrawlerTrigger", {
       functionName: `${PROJECT}-crawler-trigger`,
       runtime: LAMBDA_PYTHON_RUNTIME,

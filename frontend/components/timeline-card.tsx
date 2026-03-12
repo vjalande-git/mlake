@@ -27,7 +27,7 @@ function SqlBlock({ sql }: { sql: string }) {
       </div>
       <button
         onClick={() => setShowExplain(!showExplain)}
-        className="mt-1.5 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-blue-8 transition-colors hover:bg-blue-0"
+        className="mt-1.5 flex cursor-pointer items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-blue-9 transition-colors hover:bg-blue-0"
       >
         <svg
           width="10"
@@ -92,13 +92,13 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
           <div className="min-w-0 flex-1">
             <p className="text-[14px] font-semibold text-heading">{entry.question}</p>
             {entry.triggeredBy && (
-              <span className="mt-0.5 inline-block rounded-full bg-blue-0 px-2 py-0.5 text-[10px] font-medium text-blue-8">
+              <span className="mt-0.5 inline-block rounded-full bg-blue-0 px-2 py-0.5 text-[10px] font-medium text-blue-9">
                 Follow-up from AI insight
               </span>
             )}
           </div>
           {entry.executionTimeMs && (
-            <span className="shrink-0 rounded-md bg-blue-0 px-2 py-0.5 font-mono text-[11px] text-blue-8">
+            <span className="shrink-0 rounded-md bg-blue-0 px-2 py-0.5 font-mono text-[11px] text-blue-9">
               {(entry.executionTimeMs / 1000).toFixed(1)}s
             </span>
           )}
