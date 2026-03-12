@@ -151,56 +151,9 @@ export class MlcDataLakeStack extends cdk.Stack {
       crawler.addDependency(csvClassifier);
     }
 
-    for (const source of dynamoSources) {
-      const columns = Object.entries(source.columnDescriptions || {}).map(
-        ([name, _desc]) => ({
-          name: name.toLowerCase(),
-          type: "string",
-        })
-      );
-
-      new glue.CfnTable(this, `Table-${source.name}`, {
-        catalogId: this.account,
-        databaseName: GLUE_DATABASE,
-        tableInput: {
-          name: source.name,
-          tableType: "EXTERNAL_TABLE",
-          parameters: {
-            classification: "json",
-            "projection.enabled": "true",
-            "projection.year.type": "integer",
-            "projection.year.range": "2024,2099",
-            "projection.month.type": "integer",
-            "projection.month.range": "1,12",
-            "projection.month.digits": "2",
-            "projection.day.type": "integer",
-            "projection.day.range": "1,31",
-            "projection.day.digits": "2",
-            "projection.hour.type": "integer",
-            "projection.hour.range": "0,23",
-            "projection.hour.digits": "2",
-            "storage.location.template": `s3://${dataLakeBucket.bucketName}/tables/${source.name}/year=\${year}/month=\${month}/day=\${day}/hour=\${hour}/`,
-          },
-          partitionKeys: [
-            { name: "year", type: "string" },
-            { name: "month", type: "string" },
-            { name: "day", type: "string" },
-            { name: "hour", type: "string" },
-          ],
-          storageDescriptor: {
-            columns,
-            location: `s3://${dataLakeBucket.bucketName}/tables/${source.name}/`,
-            inputFormat: "org.apache.hadoop.mapred.TextInputFormat",
-            outputFormat:
-              "org.apache.hadoop.hive.ql.io.HiveIgnoreKeyTextOutputFormat",
-            serdeInfo: {
-              serializationLibrary: "org.openx.data.jsonserde.JsonSerDe",
-              parameters: { "case.insensitive": "true" },
-            },
-          },
-        },
-      });
-    }
+    // Raw DynamoDB JSONL tables are not created in Glue — compaction
+    // deletes the source JSONL files, so only the compacted Parquet
+    // tables (below) are queryable.
 
     const parquetTypeMap: Record<string, string> = {
       _event_timestamp: "bigint",
