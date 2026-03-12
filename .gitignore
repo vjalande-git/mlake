@@ -14,3 +14,4 @@ htmlcov/
 .coverage
 *.egg
 .mypy_cache/
+.next/

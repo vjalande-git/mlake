@@ -20,6 +20,7 @@ from services.visualization_service import recommend_visualization
 from services.refinement_service import suggest_refinements
 from services.summary_service import summarize_large_result
 from services.auth_service import validate_token
+from services.saved_queries_service import save_query, list_saved_queries, delete_saved_query
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
@@ -409,6 +410,70 @@ def api_invalidate_cache(_user: dict = Depends(_require_auth)):
 @api_router.get("/health")
 def api_health(_origin: None = Depends(_verify_origin)):
     return health()
+
+
+# --- Dashboard direct SQL endpoint ---
+
+class DashboardQueryRequest(BaseModel):
+    sql: str = Field(..., min_length=1, max_length=5000)
+
+
+@api_router.post("/dashboard/query")
+def dashboard_query(request: DashboardQueryRequest, _user: dict = Depends(_require_auth)):
+    from services.nlq_service import _validate_sql
+    try:
+        _validate_sql(request.sql)
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Invalid SQL: {e}")
+
+    result = execute_query(request.sql, DATABASE, WORKGROUP, OUTPUT_LOCATION)
+    if result.get("error"):
+        raise HTTPException(status_code=400, detail=result["error"])
+
+    return {
+        "columns": result.get("columns", []),
+        "rows": result.get("rows", []),
+        "row_count": result.get("row_count", 0),
+        "execution_time_ms": result.get("execution_time_ms"),
+    }
+
+
+# --- Saved Queries endpoints ---
+
+class SaveQueryRequest(BaseModel):
+    question: str = Field(..., min_length=1)
+    sql: str = Field(..., min_length=1)
+    row_count: int = 0
+    tags: list[str] = []
+
+
+@api_router.post("/queries/save")
+def api_save_query(request: SaveQueryRequest, user: dict = Depends(_require_auth)):
+    user_id = user.get("sub", user.get("email", "anonymous"))
+    item = save_query(
+        user_id=user_id,
+        question=request.question,
+        sql=request.sql,
+        row_count=request.row_count,
+        tags=request.tags,
+    )
+    return {"status": "saved", "query": item}
+
+
+@api_router.get("/queries/saved")
+def api_list_saved_queries(user: dict = Depends(_require_auth)):
+    user_id = user.get("sub", user.get("email", "anonymous"))
+    queries = list_saved_queries(user_id)
+    return {"count": len(queries), "queries": queries}
+
+
+@api_router.delete("/queries/saved/{query_id}")
+def api_delete_saved_query(query_id: str, user: dict = Depends(_require_auth)):
+    user_id = user.get("sub", user.get("email", "anonymous"))
+    deleted = delete_saved_query(user_id, query_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Saved query not found")
+    return {"status": "deleted"}
 
 
 app.include_router(api_router)

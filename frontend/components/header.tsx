@@ -1,14 +1,17 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/auth-provider";
 
 interface HeaderProps {
   onToggleHistory: () => void;
   onRefreshCache: () => void;
   onGoHome?: () => void;
+  onToggleSaved?: () => void;
 }
 
-export function Header({ onToggleHistory, onRefreshCache, onGoHome }: HeaderProps) {
+export function Header({ onToggleHistory, onRefreshCache, onGoHome, onToggleSaved }: HeaderProps) {
+  const router = useRouter();
   const { user, loading, signOut } = useAuth();
 
   return (
@@ -30,6 +33,35 @@ export function Header({ onToggleHistory, onRefreshCache, onGoHome }: HeaderProp
       <div className="flex items-center gap-1.5">
         {user && (
           <>
+            <button
+              onClick={() => router.push("/dashboard")}
+              title="Executive Dashboard"
+              className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-white/70 transition-all hover:bg-white/10 hover:text-white"
+            >
+              <span className="flex items-center gap-1.5">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <rect x="3" y="3" width="7" height="7" />
+                  <rect x="14" y="3" width="7" height="7" />
+                  <rect x="14" y="14" width="7" height="7" />
+                  <rect x="3" y="14" width="7" height="7" />
+                </svg>
+                Dashboard
+              </span>
+            </button>
+            {onToggleSaved && (
+              <button
+                onClick={onToggleSaved}
+                title="Saved queries"
+                className="cursor-pointer rounded-lg px-3 py-2 text-[13px] font-medium text-white/70 transition-all hover:bg-white/10 hover:text-white"
+              >
+                <span className="flex items-center gap-1.5">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                    <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                  </svg>
+                  Saved
+                </span>
+              </button>
+            )}
             <button
               onClick={onToggleHistory}
               title="Query history"

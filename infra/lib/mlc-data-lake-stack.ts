@@ -87,6 +87,16 @@ export class MlcDataLakeStack extends cdk.Stack {
           prefix: "raw/",
           expiration: cdk.Duration.days(30),
         },
+        {
+          id: "glacier-compacted-snapshots",
+          prefix: "tables/",
+          transitions: [
+            {
+              storageClass: s3.StorageClass.GLACIER,
+              transitionAfter: cdk.Duration.days(365),
+            },
+          ],
+        },
       ],
       encryption: s3.BucketEncryption.S3_MANAGED,
     });
@@ -185,12 +195,12 @@ export class MlcDataLakeStack extends cdk.Stack {
     const compactedConfigs = allConfigs.filter((s: any) => s.type === "athena-ctas");
     for (const compacted of compactedConfigs) {
       const sourceName = compacted.name.replace("_compacted", "");
-      const compactedColumns = Object.entries(compacted.columnDescriptions || {}).map(
-        ([name, _desc]) => ({
+      const compactedColumns = Object.entries(compacted.columnDescriptions || {})
+        .filter(([name]) => name.toLowerCase() !== "dt")
+        .map(([name, _desc]) => ({
           name: name.toLowerCase(),
           type: parquetTypeMap[name.toLowerCase()] || "string",
-        })
-      );
+        }));
 
       new glue.CfnTable(this, `Table-${compacted.name}`, {
         catalogId: this.account,
@@ -200,7 +210,13 @@ export class MlcDataLakeStack extends cdk.Stack {
           tableType: "EXTERNAL_TABLE",
           parameters: {
             classification: "parquet",
+            "projection.enabled": "true",
+            "projection.dt.type": "date",
+            "projection.dt.range": "2024-01-01,NOW",
+            "projection.dt.format": "yyyy-MM-dd",
+            "storage.location.template": `s3://${dataLakeBucket.bucketName}/tables/${sourceName}/compacted/dt=\${dt}/`,
           },
+          partitionKeys: [{ name: "dt", type: "string" }],
           storageDescriptor: {
             columns: compactedColumns,
             location: `s3://${dataLakeBucket.bucketName}/tables/${sourceName}/compacted/`,
@@ -774,6 +790,19 @@ export class MlcDataLakeStack extends cdk.Stack {
         },
       },
     });
+
+    // --- Saved Queries DynamoDB Table ---
+    const savedQueriesTable = new dynamodb.Table(this, "SavedQueriesTable", {
+      tableName: `${PROJECT}-saved-queries`,
+      partitionKey: { name: "user_id", type: dynamodb.AttributeType.STRING },
+      sortKey: { name: "created_at", type: dynamodb.AttributeType.NUMBER },
+      billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+      removalPolicy: cdk.RemovalPolicy.RETAIN,
+      pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
+    });
+
+    savedQueriesTable.grantReadWriteData(queryApiFn);
+    queryApiFn.addEnvironment("SAVED_QUERIES_TABLE", savedQueriesTable.tableName);
 
     queryApiFn.addEnvironment("COGNITO_USER_POOL_ID", userPool.userPoolId);
     queryApiFn.addEnvironment("ORIGIN_VERIFY_SECRET", originVerifySecret);

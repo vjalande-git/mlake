@@ -14,6 +14,8 @@ import type {
   SummarizeResponse,
   AsyncSubmitResponse,
   AsyncPollResponse,
+  SavedQueriesResponse,
+  DashboardQueryResponse,
 } from "./types";
 
 const API_BASE = "/api";
@@ -147,5 +149,40 @@ export async function summarizeLargeResult(data: SummarizeRequest): Promise<Summ
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(data),
+  });
+}
+
+// --- Dashboard ---
+
+export async function runDashboardQuery(sql: string): Promise<DashboardQueryResponse> {
+  return request<DashboardQueryResponse>("/dashboard/query", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sql }),
+  });
+}
+
+// --- Saved Queries ---
+
+export async function saveQuery(data: {
+  question: string;
+  sql: string;
+  row_count?: number;
+  tags?: string[];
+}): Promise<{ status: string }> {
+  return request<{ status: string }>("/queries/save", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(data),
+  });
+}
+
+export async function fetchSavedQueries(): Promise<SavedQueriesResponse> {
+  return request<SavedQueriesResponse>("/queries/saved");
+}
+
+export async function deleteSavedQuery(queryId: string): Promise<{ status: string }> {
+  return request<{ status: string }>(`/queries/saved/${queryId}`, {
+    method: "DELETE",
   });
 }

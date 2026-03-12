@@ -7,6 +7,7 @@ import { QueryInput } from "@/components/query-input";
 import { TimelineCard } from "@/components/timeline-card";
 import { SuggestedQueries } from "@/components/suggested-queries";
 import { HistoryPanel } from "@/components/history-panel";
+import { SavedQueriesPanel } from "@/components/saved-queries-panel";
 import { useToast } from "@/components/toast";
 import { useAuth } from "@/components/auth-provider";
 import { runQuery as apiRunQuery, fetchHistory, invalidateCache, fetchTables } from "@/lib/api";
@@ -25,6 +26,7 @@ export default function Home() {
   const [historyVisible, setHistoryVisible] = useState(false);
   const [historyQueries, setHistoryQueries] = useState<HistoryQuery[]>([]);
   const [historyLoading, setHistoryLoading] = useState(false);
+  const [savedVisible, setSavedVisible] = useState(false);
   const [tables, setTables] = useState<TableInfo[]>([]);
 
   const [loginEmail, setLoginEmail] = useState("");
@@ -117,7 +119,22 @@ export default function Home() {
     setQuestion("");
     setTimeline([]);
     setHistoryVisible(false);
+    setSavedVisible(false);
   }, []);
+
+  const handleToggleSaved = useCallback(() => {
+    setSavedVisible((v) => !v);
+    if (!savedVisible) setHistoryVisible(false);
+  }, [savedVisible]);
+
+  const handleSelectSaved = useCallback(
+    (q: string) => {
+      setQuestion("");
+      setSavedVisible(false);
+      executeQuery(q);
+    },
+    [executeQuery]
+  );
 
   const handleRunQuery = useCallback(() => {
     if (!isRunning) {
@@ -318,8 +335,13 @@ export default function Home() {
         onToggleHistory={handleToggleHistory}
         onRefreshCache={handleRefreshCache}
         onGoHome={handleGoHome}
+        onToggleSaved={handleToggleSaved}
       />
       <TableChips onSelectQuery={handleSelectSuggestion} />
+      <SavedQueriesPanel
+        visible={savedVisible}
+        onSelectQuery={handleSelectSaved}
+      />
       <HistoryPanel
         visible={historyVisible}
         queries={historyQueries}

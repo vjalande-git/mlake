@@ -1,8 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useCallback } from "react";
 import type { TimelineEntry, TableInfo } from "@/lib/types";
 import { parseSqlExplanation } from "@/lib/sql-explain";
+import { saveQuery } from "@/lib/api";
 import { ResultsTable } from "./results-table";
 import { InsightsPanel } from "./insights-panel";
 import { ChartPanel } from "./chart-panel";
@@ -71,6 +72,25 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
   const isLoading = entry.status === "generating" || entry.status === "executing";
   const hasResults = entry.status === "done" && entry.columns && entry.rows;
   const hasError = entry.status === "error" || !!entry.error;
+  const [saved, setSaved] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  const handleSave = useCallback(async () => {
+    if (!entry.sql || saving || saved) return;
+    setSaving(true);
+    try {
+      await saveQuery({
+        question: entry.question,
+        sql: entry.sql,
+        row_count: entry.rowCount ?? 0,
+      });
+      setSaved(true);
+    } catch {
+      // silent fail
+    } finally {
+      setSaving(false);
+    }
+  }, [entry, saving, saved]);
 
   return (
     <div
@@ -97,11 +117,29 @@ export function TimelineCard({ entry, tables, onFollowUp, isLatest }: TimelineCa
               </span>
             )}
           </div>
-          {entry.executionTimeMs && (
-            <span className="shrink-0 rounded-md bg-blue-0 px-2 py-0.5 font-mono text-[11px] text-blue-9">
-              {(entry.executionTimeMs / 1000).toFixed(1)}s
-            </span>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {hasResults && entry.sql && (
+              <button
+                onClick={handleSave}
+                disabled={saving || saved}
+                title={saved ? "Saved!" : "Save query"}
+                className={`cursor-pointer rounded-md p-1 transition-all ${
+                  saved
+                    ? "text-blue-9"
+                    : "text-dimmer hover:bg-blue-0 hover:text-blue-9"
+                } disabled:cursor-default`}
+              >
+                <svg width="14" height="14" viewBox="0 0 24 24" fill={saved ? "currentColor" : "none"} stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
+                </svg>
+              </button>
+            )}
+            {entry.executionTimeMs && (
+              <span className="rounded-md bg-blue-0 px-2 py-0.5 font-mono text-[11px] text-blue-9">
+                {(entry.executionTimeMs / 1000).toFixed(1)}s
+              </span>
+            )}
+          </div>
         </div>
 
         <div className="space-y-4 px-5 py-4">

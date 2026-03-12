@@ -90,7 +90,8 @@
       "fulfillment_channel": "Fulfillment channel e.g. FBA (offer rows only)",
       "is_published": "Whether the offer is published (offer rows only)",
       "_event_type": "CDC event type: INSERT, MODIFY, REMOVE, or INITIAL_LOAD",
-      "_event_timestamp": "When the change occurred"
+      "_event_timestamp": "When the change occurred",
+      "dt": "Snapshot date partition (YYYY-MM-DD). Use for time-series and trend queries. For current data use latest dt."
     },
     "exampleQueries": [
       "how many items per brand",
@@ -99,7 +100,9 @@
       "which brands have the most products",
       "average margin percentage by brand",
       "which brands have negative margins",
-      "total cost breakdown by marketplace"
+      "total cost breakdown by marketplace",
+      "how did average margin change over the last 30 days",
+      "show daily item count trend"
     ]
   }
 ]

@@ -134,6 +134,29 @@ export interface HealthResponse {
   workgroup: string;
 }
 
+export interface SavedQuery {
+  query_id: string;
+  user_id: string;
+  question: string;
+  sql: string;
+  row_count: number;
+  tags: string[];
+  is_favorite: boolean;
+  created_at: number;
+}
+
+export interface SavedQueriesResponse {
+  count: number;
+  queries: SavedQuery[];
+}
+
+export interface DashboardQueryResponse {
+  columns: string[];
+  rows: Record<string, unknown>[];
+  row_count: number;
+  execution_time_ms: number | null;
+}
+
 export type StepStatus = "pending" | "active" | "done" | "error";
 
 export interface TimelineEntry {

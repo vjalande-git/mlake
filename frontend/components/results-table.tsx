@@ -3,6 +3,7 @@
 import { useState, useMemo, useRef, useCallback } from "react";
 import { AgGridReact } from "ag-grid-react";
 import { AllCommunityModule, type ColDef, type GridReadyEvent, type GridApi } from "ag-grid-community";
+import { formatCell } from "@/lib/formatters";
 
 interface ResultsTableProps {
   columns: string[];
@@ -49,8 +50,8 @@ export function ResultsTable({ columns, rows, rowCount, truncated, downloadUrl }
         resizable: true,
         minWidth: 100,
         flex: columns.length <= 5 ? 1 : undefined,
-        valueFormatter: (params: { value: unknown }) =>
-          params.value != null ? String(params.value) : "",
+        valueFormatter: (params: { value: unknown; data?: Record<string, unknown> }) =>
+          params.value != null ? formatCell(col, params.value, params.data) : "",
       })),
     [columns]
   );

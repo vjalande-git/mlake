@@ -153,8 +153,9 @@ def handler(event, context):
             continue
 
         now = datetime.now(timezone.utc)
+        dt_partition = now.strftime("%Y-%m-%d")
         parquet_key = (
-            f"{s3_prefix}compacted/"
+            f"{s3_prefix}compacted/dt={dt_partition}/"
             f"{now.strftime('%Y%m%dT%H%M%S')}-{len(combined)}-records.parquet"
         )
         parquet_path = f"s3://{BUCKET}/{parquet_key}"

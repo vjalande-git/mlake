@@ -8,6 +8,7 @@ import {
 } from "recharts";
 import { recommendVisualization } from "@/lib/api";
 import type { VisualizeResponse } from "@/lib/types";
+import { formatAxisTick, formatTooltipValue } from "@/lib/formatters";
 
 interface ChartPanelProps {
   question: string;
@@ -111,6 +112,9 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
 
   const xKey = config.x_axis!;
   const yKeys = config.y_axis || [];
+  const yTickFormatter = (value: unknown) => formatAxisTick(yKeys[0] || "", value);
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const tooltipFormatter = (value: any, name: any) => [formatTooltipValue(String(name ?? ""), value), name];
 
   return (
     <div
@@ -137,8 +141,8 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
             <BarChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey={xKey} tick={{ fontSize: 11 }} interval={chartData.length > 20 ? Math.floor(chartData.length / 10) : 0} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={yTickFormatter} />
+              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={tooltipFormatter} />
               {yKeys.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
               {yKeys.map((y, i) => (
                 <Bar key={y} dataKey={y} fill={COLORS[i % COLORS.length]} radius={[4, 4, 0, 0]} />
@@ -148,8 +152,8 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
             <LineChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey={xKey} tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={yTickFormatter} />
+              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={tooltipFormatter} />
               {yKeys.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
               {yKeys.map((y, i) => (
                 <Line key={y} type="monotone" dataKey={y} stroke={COLORS[i % COLORS.length]} strokeWidth={2} dot={{ r: 3 }} />
@@ -159,8 +163,8 @@ export function ChartPanel({ question, sql, columns, rows, rowCount }: ChartPane
             <AreaChart data={chartData} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
               <XAxis dataKey={xKey} tick={{ fontSize: 11 }} />
-              <YAxis tick={{ fontSize: 11 }} />
-              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} />
+              <YAxis tick={{ fontSize: 11 }} tickFormatter={yTickFormatter} />
+              <Tooltip contentStyle={{ fontSize: 12, borderRadius: 8 }} formatter={tooltipFormatter} />
               {yKeys.length > 1 && <Legend wrapperStyle={{ fontSize: 11 }} />}
               {yKeys.map((y, i) => (
                 <Area key={y} type="monotone" dataKey={y} fill={COLORS[i % COLORS.length]} fillOpacity={0.3} stroke={COLORS[i % COLORS.length]} strokeWidth={2} />

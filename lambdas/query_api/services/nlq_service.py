@@ -98,6 +98,27 @@ ORDER BY avg_margin_pct DESC
 
 
 Example 3 — CRITICAL: numeric columns (double, bigint, boolean) must NEVER be compared with empty string ''. WRONG: margin_percentage != '' or selling_price != ''. RIGHT: margin_percentage IS NOT NULL. Only string columns can use != ''. Only use CAST when the column type is string but holds numbers.
+
+5. Daily snapshot partitioning:
+   - items_compacted is partitioned by `dt` (string, format YYYY-MM-DD) representing the snapshot date
+   - Use `dt` for time-series / trend queries (e.g. "how did margin change over time")
+   - For non-time-series queries, use the latest partition: dt = date_format(current_date, '%Y-%m-%d')
+   - For date range queries: dt >= date_format(date_add('day', -30, current_date), '%Y-%m-%d')
+
+Example 4 — Time-series trend query using dt partition:
+Question: "how did average margin change over the last 30 days"
+SQL:
+WITH latest AS (
+  SELECT *, ROW_NUMBER() OVER (PARTITION BY itemid, sortkey, dt ORDER BY _event_timestamp DESC) AS rn
+  FROM mlc_data_lake.items_compacted
+  WHERE _event_type != 'REMOVE' AND sortkey LIKE 'offer#%'
+    AND dt >= date_format(date_add('day', -30, current_date), '%Y-%m-%d')
+)
+SELECT dt, AVG(margin_percentage) AS avg_margin_pct
+FROM latest
+WHERE rn = 1 AND margin_percentage IS NOT NULL
+GROUP BY dt
+ORDER BY dt
 """
 
 
