@@ -88,9 +88,12 @@ def _find_metadata(table_name: str) -> Optional[dict]:
 
 
 def invalidate_cache():
+    global _tables_config, _source_metadata
     _schema_cache["tables"] = None
     _schema_cache["description"] = None
     _schema_cache["expires_at"] = 0
+    _tables_config = None
+    _source_metadata = None
     logger.info("Schema cache invalidated")
 
 

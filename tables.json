@@ -8,7 +8,7 @@
     "sourceAccountId": "645277329318",
     "primaryKey": "itemId",
     "sortKey": "sortKey",
-    "hidden": true,
+    "hidden": false,
     "columnDescriptions": {
       "itemId": "Unique item identifier (partition key)",
       "sortKey": "Sort key distinguishing record types (e.g. itemDescription#en-US, item#AMAZON_UK)",
